@@ -20,11 +20,11 @@ export const GoogleMark: React.FC<{ size?: number }> = ({ size = 18 }) => (
 /** Where Google sends people back to. Finishes sign-in, then opens the right portal. */
 export const AuthCallbackPage: React.FC = () => {
   usePageMeta({ title: 'Signing you in', noindex: true });
-  const { user, userRole, loading, needsRole } = useAuth();
+  const { user, userRole, loading, needsRole, roleError, refreshAuth } = useAuth();
   const navigate = useNavigate();
   const params = new URLSearchParams(window.location.search);
   const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-  const oauthError = params.get('error_description') || hash.get('error_description');
+  const oauthError = params.get('error') || hash.get('error') || params.get('error_code') || hash.get('error_code') || (params.has('error_description') || hash.has('error_description') ? 'oauth_error' : null);
   const [timedOut, setTimedOut] = React.useState(false);
 
   React.useEffect(() => {
@@ -33,15 +33,18 @@ export const AuthCallbackPage: React.FC = () => {
   }, []);
 
   React.useEffect(() => {
-    if (!loading && user && userRole) navigate(`/${userRole}`, { replace: true });
-  }, [loading, user, userRole, navigate]);
+    if (!oauthError && !loading && user && userRole) navigate(`/${userRole}`, { replace: true });
+  }, [loading, user, userRole, navigate, oauthError]);
 
   if (oauthError || (timedOut && !user)) {
     return (
-      <PublicPage title="Sign-in didn’t finish" intro={oauthError ? `Google reported: ${oauthError}` : 'We didn’t receive a session from Google. Try again, or sign in with your email and password.'}>
+      <PublicPage title="Sign-in didn’t finish" intro={oauthError === 'access_denied' ? 'Google sign-in was cancelled or access was denied. No role was assigned.' : 'The sign-in did not produce a usable session. Restart sign-in in the same browser and tab, or use email and password.'}>
         <Link to="/" className={buttonClasses('primary')}>Back to the home page</Link>
       </PublicPage>
     );
+  }
+  if (user && !needsRole && (roleError || (timedOut && loading))) {
+    return <PublicPage title="Your account role hasn't loaded" intro={roleError || 'Google sign-in returned, but the classroom profile is taking longer than expected.'}><Button onClick={() => void refreshAuth()}>Retry account lookup</Button></PublicPage>;
   }
   if (!loading && user && !userRole && !needsRole) {
     return (
@@ -93,7 +96,7 @@ export const RoleChooser: React.FC = () => {
       size="sm"
       title="How will you use NeuroClass?"
       description={<>You’re signed in as <strong className="font-semibold text-ink">{user.email}</strong>. Choose once; it can’t be changed later.</>}
-      footer={<Button variant="text" onClick={() => void logout()} disabled={Boolean(busy)}>Sign out</Button>}
+      footer={<Button variant="text" onClick={() => void logout().then(() => navigate('/', { replace: true })).catch(() => setError('Sign-out did not finish. Please try again.'))} disabled={Boolean(busy)}>Sign out</Button>}
     >
       <div className="flex flex-col gap-3">
         <SignupTerms checked={accepted} onChange={v => setAcceptedFor(v ? user.id : null)} />

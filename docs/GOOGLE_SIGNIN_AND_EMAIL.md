@@ -1,6 +1,6 @@
 # Google sign-in and email notifications: setup
 
-The code is deployed. Three things have to be switched on outside the code: the database migration, the Google provider in Supabase, and an email provider on Vercel.
+Configure and verify these three pieces independently for the intended deployment: the database migration, the Google provider in Supabase, and an email provider on Vercel.
 
 ## 1. Database migration
 
@@ -12,7 +12,7 @@ Apply `supabase/migrations/20261105000600_google_signin_and_email_notifications.
 - an updated sign-up trigger that also saves the Google name and photo;
 - the `notification_outbox` table, readable by the server only.
 
-Until it is applied, the app keeps working: Google sign-ups become students automatically, emails are skipped, and the student email switch stays hidden.
+The one-time Google role choice requires users.role_chosen_at and the nc_choose_role RPC. Do not assign a default classroom role to bypass setup or consent.
 
 ## 2. Google sign-in
 
@@ -30,8 +30,13 @@ Until it is applied, the app keeps working: Google sign-ups become students auto
    - Redirect URLs: add `https://neuroclass.pages.dev/auth/callback`; for local development also `http://localhost:5173/auth/callback`.
 
 **How it behaves**
-- A first-time Google user chooses **teacher** or **student** once. If they chose a role on the sign-up screen before going to Google, it is applied automatically. The choice can’t be changed from the browser afterwards.
-- If someone already has a password account with the same verified Gmail address, Supabase links Google to that account, and their existing role is kept.
+- Google returns to the Supabase callback registered in Google Cloud. Supabase sends the browser to the allowed NeuroClass app callback. These are two different URLs; do not interchange them.
+- The SDK redeems the PKCE code once, in the same browser tab. Existing users keep their stored portal role. A new Google user reviews the terms and confirms a first role on the signed-in account. A previous local role selection never assigns it automatically.
+- The public Auth settings and an unsigned, no-follow authorization request can distinguish a disabled provider from a broken frontend callback. Check /auth/v1/settings on the selected project using only the publishable key: external.google should be true. If authorization still returns HTTP 400 saying the provider is not enabled, fix the provider setting in that project. Code changes cannot enable it. A redirect to Google is not proof that the secret exchange or final login works.
+- Never put a client secret, service-role key, refresh token, PKCE verifier or authorization code into chat, frontend variables or logs.
+- Local browser regression: install playwright-core separately, set NC_PLAYWRIGHT_PATH to its installation folder if needed, and run node scripts/test-google-auth.mjs. It uses a clean Chrome context, the real local frontend and mocked OAuth traffic. Confirm a final production login with the owner after configuring the actual provider.
+
+Sources: [Supabase Google setup](https://supabase.com/docs/guides/auth/social-login/auth-google), [redirect URL rules](https://supabase.com/docs/guides/auth/redirect-urls), [auth event guidance](https://supabase.com/docs/reference/javascript/auth-onauthstatechange).
 
 ## 3. Email notifications
 

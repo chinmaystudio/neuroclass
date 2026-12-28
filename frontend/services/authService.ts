@@ -1,12 +1,13 @@
 import type { User as SupabaseUser } from '@supabase/supabase-js';
-import { isSupabaseConfigured, supabase } from '../database/supabase';
+import { googleProviderEnabled, isSupabaseConfigured, supabase } from '../database/supabase';
 
 export type AppUser = SupabaseUser;
 
 type AppRole = 'teacher' | 'student';
 export type RoleState = { role: AppRole | null; needsChoice: boolean };
 
-const PENDING_ROLE_KEY = 'nc-pending-role';
+// Legacy tabs used this cross-account key. No role choice is ever read from browser storage.
+const clearLegacyChoice = () => { try { localStorage.removeItem('nc-pending-role'); } catch { /* storage is optional */ } };
 
 function requireSupabaseConfiguration(): void {
   if (!isSupabaseConfigured()) {
@@ -71,47 +72,31 @@ export const authService = {
     return data.user;
   },
 
-  /**
-   * Google sign-in. A role chosen on the sign-up screen is remembered for the
-   * round trip to Google and applied once (see applyPendingRole); the server
-   * only accepts a first-time choice.
-   */
-  async signInWithGoogle(role?: AppRole): Promise<void> {
+  /** Do not send people away to a raw provider-disabled JSON error page. */
+  async signInWithGoogle(): Promise<void> {
     requireSupabaseConfiguration();
-    try {
-      if (role) localStorage.setItem(PENDING_ROLE_KEY, role);
-      else localStorage.removeItem(PENDING_ROLE_KEY);
-    } catch { /* storage unavailable: the person will be asked after sign-in */ }
+    clearLegacyChoice();
+    if (await googleProviderEnabled() === false) {
+      throw new Error('Google sign-in is not enabled for NeuroClass yet. Use email and password, or try again after the site administrator enables Google.');
+    }
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: `${window.location.origin}/auth/callback`, queryParams: { prompt: 'select_account' } },
+      options: { redirectTo: window.location.origin + '/auth/callback', queryParams: { prompt: 'select_account' } },
     });
     if (error) throw formatAuthError(error);
   },
 
-  /** Role plus whether this account still has to choose one (first Google sign-in). */
-  async getRoleState(uid: string): Promise<RoleState> {
+  async getRoleState(uid: string, google = false): Promise<RoleState> {
     requireSupabaseConfiguration();
     const { data, error } = await (supabase.from('users') as any).select('role,role_chosen_at').eq('uid', uid).maybeSingle();
-    if (!error && data && data.role_chosen_at === null) {
-      const applied = await this.applyPendingRole();
-      if (applied) return { role: applied, needsChoice: false };
-      return { role: null, needsChoice: true };
+    if (error) {
+      // A missing migration/network error is not evidence of either an existing role or a new account.
+      if (!google && error.code === '42703') return {role: await this.getUserRole(uid), needsChoice:false};
+      throw new Error('Your account is signed in, but NeuroClass could not load your classroom role. Retry or contact the site administrator.');
     }
-    if (!error && !data) {
-      // No profile row yet (trigger failed): let the person choose, which creates it.
-      const applied = await this.applyPendingRole();
-      return applied ? { role: applied, needsChoice: false } : { role: null, needsChoice: true };
-    }
-    return { role: await this.getUserRole(uid), needsChoice: false };
-  },
-
-  /** Uses the role picked before the Google redirect, if any. */
-  async applyPendingRole(): Promise<AppRole | null> {
-    let pending: string | null = null;
-    try { pending = localStorage.getItem(PENDING_ROLE_KEY); localStorage.removeItem(PENDING_ROLE_KEY); } catch { /* ignore */ }
-    if (pending !== 'teacher' && pending !== 'student') return null;
-    return this.chooseRole(pending);
+    if (!data || data.role_chosen_at == null) return { role: null, needsChoice: true };
+    if (data.role !== 'teacher' && data.role !== 'student') throw new Error('This account does not have a classroom role.');
+    return { role: data.role, needsChoice: false };
   },
 
   /** First-time role choice; the server ignores later attempts and returns the stored role. */
@@ -168,16 +153,14 @@ export const authService = {
       return () => undefined;
     }
 
-    void supabase.auth.getSession().then(({ data: { session } }) => {
-      onUserChanged(session?.user ?? null);
+    // INITIAL_SESSION covers startup. Do not race it with another getSession/readRole call.
+    // Supabase holds an auth lock in this callback: start profile queries outside it.
+    let active = true;
+    let timer: number | undefined;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { if (active) onUserChanged(session?.user ?? null); }, 0);
     });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      onUserChanged(session?.user ?? null);
-    });
-
-    return () => subscription.unsubscribe();
+    return () => { active=false; window.clearTimeout(timer); subscription.unsubscribe(); };
   },
 };

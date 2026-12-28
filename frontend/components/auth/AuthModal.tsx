@@ -96,13 +96,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSelectR
 
   const isSignup = authMode === 'signup';
   const [googleBusy, setGoogleBusy] = useState(false);
+  React.useEffect(() => { const reset = () => setGoogleBusy(false); window.addEventListener('pageshow',reset); return () => window.removeEventListener('pageshow',reset); }, []);
   const continueWithGoogle = async () => {
     if (isSignup && !termsAccepted) { setError('Read and accept the Terms of Service before signing up with Google.'); return; }
     setGoogleBusy(true);
     setError('');
     try {
       // Redirects to Google; the page comes back to /auth/callback.
-      await authService.signInWithGoogle(isSignup ? role : undefined);
+      await authService.signInWithGoogle();
     } catch (err: any) {
       setError(err.message || 'Google sign-in is not available right now.');
       setGoogleBusy(false);
