@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Modal } from '../../frontend/components/ui/Overlay';
 import { Button } from '../../frontend/components/ui/Button';
 import '../../frontend/index.css';
+import { SafetyReportLink } from '../../frontend/features/public/SafetyReportLink';
 
 // Synthetic local-only fixture. Not used or routed by the production app.
 function DialogFixture() {
@@ -10,7 +11,7 @@ function DialogFixture() {
   const [inner, setInner] = React.useState(false);
   const [locked, setLocked] = React.useState(false);
   return <main id="main-content" tabIndex={-1}>
-    <Button onClick={() => setOuter(true)}>Open parent</Button>
+    <Button onClick={() => setOuter(true)}>Open parent</Button><SafetyReportLink />
     <Modal open={outer} title="Parent" onClose={() => setOuter(false)}>
       <Button onClick={() => setInner(true)}>Open child</Button>
       <Button onClick={() => setLocked(true)}>Open locked</Button>

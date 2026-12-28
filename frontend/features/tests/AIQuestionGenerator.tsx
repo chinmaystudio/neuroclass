@@ -4,7 +4,7 @@ import { api } from '../lms/api';
 import type { EditableQuestion } from '../lms/types';
 import { Button, ErrorNote, Field, inputClass, Modal } from '../lms/ui';
 import { blankQuestion } from './QuestionEditor';
-import { reportMailto } from '../public/reportContact';
+import { SafetyReportLink } from '../public/SafetyReportLink';
 
 /**
  * AI-generated questions are CANDIDATES. Nothing is added to the test until the
@@ -73,7 +73,7 @@ export const AIQuestionGenerator: React.FC<{ subject: string; onAdd: (questions:
         <Button loading={loading} disabled={topic.trim().length < 2} onClick={() => void generate()} icon={<Sparkles size={14} />}>{candidates.length ? 'Generate again' : 'Generate'}</Button>
         {candidates.length > 0 && (
           <div className="space-y-2">
-            <p className="text-xs text-ink-2">Review each suggestion. Selected questions are added to your test as editable drafts — check every answer key before saving. Unresolved multiple-choice keys are not preselected.</p>{reportMailto('AI content') && <a className="focus-ring text-primary underline text-sm" href={reportMailto('AI content')!}>Report unsafe AI content by email</a>}
+            <p className="text-xs text-ink-2">Review each suggestion. Selected questions are added to your test as editable drafts — check every answer key before saving. Unresolved multiple-choice keys are not preselected.</p><SafetyReportLink />
             {candidates.map((q, i) => (
               <button key={i} type="button" onClick={() => setSelected((s) => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); return n; })} className="flex w-full items-start gap-3 rounded-card border border-line p-3 text-left text-sm hover:bg-surface-2 ">
                 {selected.has(i) ? <CheckSquare size={18} className="mt-0.5 shrink-0 text-primary" /> : <Square size={18} className="mt-0.5 shrink-0 text-ink-2" />}

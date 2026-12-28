@@ -118,6 +118,19 @@ try {
   console.log('Signed-in shell UI-kit drawer breakpoint and focus passed using synthetic page.');
 
   await page.goto(base+'/__dialog-ux-fixture');
+  const beforeReport=page.url();
+  await page.getByText('Report unsafe content',{exact:true}).click();
+  assert.equal(await page.getByRole('link',{name:'Open an empty email draft'}).getAttribute('href'),'mailto:support-fixture@example.invalid?subject='+encodeURIComponent('NeuroClass: Safety report - AI content'));
+  assert(await page.getByText('support-fixture@example.invalid',{exact:false}).isVisible());
+  assert(await page.getByText('NeuroClass: Safety report - AI content',{exact:false}).isVisible());
+  assert.equal(page.url(),beforeReport,'manual fallbacks do not navigate away from current work');
+  await page.getByText('Report unsafe content',{exact:true}).click();
+  const invalidMailboxes=await page.evaluate(async()=>{
+    const {approvedMailbox}=await import('/frontend/features/public/reportContact.ts');
+    return ['','x%0a@example.invalid','x@example.invalid?bcc=y@other.invalid','x,y@example.invalid','x..y@example.invalid','a@-example.invalid','a@example-.invalid','a@exam..invalid','x@example.invalid\r\n'].map(x=>approvedMailbox(x));
+  });
+  assert(invalidMailboxes.every(x=>x===null));
+  console.log('Manual reporting fallback is selectable, non-navigating and rejects unsafe mailbox values.');
   const openParent=page.getByRole('button',{name:'Open parent'});
   const parent=page.getByRole('dialog',{name:'Parent'});
   const child=page.getByRole('dialog',{name:'Child'});
