@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { educationalAiConfig, readSafeGeneratedText, AiSafetyBlockedError } from '../lib/educationalAiSafety';
 
 let aiClient: GoogleGenAI | null = null;
 const ALLOW_SYNTHETIC_FALLBACK = process.env.AI_ALLOW_FALLBACK === 'true' && process.env.NODE_ENV !== 'production';
@@ -108,17 +109,17 @@ Respond ONLY with valid JSON matching this schema:
       const response = await ai.models.generateContent({
         model: 'gemini-3.6-flash',
         contents: prompt,
-        config: {
+        config: { ...educationalAiConfig(),
           temperature: 0.4,
           responseMimeType: 'application/json'
         }
       });
 
-      const text = response.text || '';
+      const text = readSafeGeneratedText(response);
       return parseTestResponse(text);
     } catch (err: any) {
-      if (!ALLOW_SYNTHETIC_FALLBACK) throw err;
-      console.warn('Gemini test generation fallback triggered:', err instanceof Error ? err.message : err);
+      if (err instanceof AiSafetyBlockedError || !ALLOW_SYNTHETIC_FALLBACK) throw err;
+      console.warn('Gemini test generation fallback triggered');
       // Structured fallback is explicitly opt-in for local development only.
       return {
         title: `${topic} - ${difficulty} Assessment (AI Generated)`,
@@ -177,9 +178,9 @@ Return ONLY valid JSON:
     const response = await ai.models.generateContent({
       model: 'gemini-3.6-flash',
       contents: prompt,
-      config: { temperature: 0.2, responseMimeType: 'application/json' }
+      config: { ...educationalAiConfig(), temperature: 0.2, responseMimeType: 'application/json' }
     });
-    const parsed = parseJsonResponse(response.text || '') as any;
+    const parsed = parseJsonResponse(readSafeGeneratedText(response)) as any;
     const confidence = ['high', 'medium', 'low'].includes(parsed.confidence) ? parsed.confidence : 'low';
     const citations = Array.isArray(parsed.citations) ? parsed.citations.slice(0, 8).map((item: any) => ({ source: String(item.source || 'Unknown source').slice(0, 240), reason: String(item.reason || '').slice(0, 500) })) : [];
     const answer = String(parsed.answer || '').trim();
@@ -226,11 +227,11 @@ Make the plan realistic for the stated constraints, avoid unsupported claims, an
       const response = await ai.models.generateContent({
         model: 'gemini-3.6-flash',
         contents: prompt,
-        config: { temperature: 0.55, responseMimeType: 'application/json' }
+        config: { ...educationalAiConfig(), temperature: 0.55, responseMimeType: 'application/json' }
       });
-      return parseJsonResponse(response.text || '');
+      return parseJsonResponse(readSafeGeneratedText(response));
     } catch (err: any) {
-      if (!ALLOW_SYNTHETIC_FALLBACK) throw err;
+      if (err instanceof AiSafetyBlockedError || !ALLOW_SYNTHETIC_FALLBACK) throw err;
       return {
         title: `${category} Impact Lab`,
         oneLinePitch: `A practical ${category.toLowerCase()} prototype for ${target.toLowerCase()}.`,
@@ -284,17 +285,17 @@ Respond ONLY in JSON matching this schema:
       const response = await ai.models.generateContent({
         model: 'gemini-3.6-flash',
         contents: prompt,
-        config: {
+        config: { ...educationalAiConfig(),
           temperature: 0.4,
           responseMimeType: 'application/json'
         }
       });
 
-      const text = response.text || '';
+      const text = readSafeGeneratedText(response);
       return parseJsonResponse(text);
     } catch (err: any) {
-      if (!ALLOW_SYNTHETIC_FALLBACK) throw err;
-      console.warn('Gemini assignment generation fallback triggered:', err instanceof Error ? err.message : err);
+      if (err instanceof AiSafetyBlockedError || !ALLOW_SYNTHETIC_FALLBACK) throw err;
+      console.warn('Gemini assignment generation fallback triggered');
       return {
         title: `${topic} Applied Assignment`,
         subject: subject,

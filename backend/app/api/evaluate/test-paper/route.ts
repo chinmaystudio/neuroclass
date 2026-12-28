@@ -1,3 +1,4 @@
+import { educationalAiConfig, readSafeGeneratedText } from '../../../../lib/educationalAiSafety';
 import { normalizePaperDraft, normalizePaperEvaluation } from '../../../../lib/paperValidation';
 import { requireTeacherAi, legacyAiReply, legacyAiFailure } from '../../../../lib/legacyAiGuard';
 import { readBoundedObject } from '../../../../lib/boundedRequest';
@@ -78,13 +79,13 @@ export async function POST(req: NextRequest) {
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
       contents: { parts },
-      config: {
+      config: { ...educationalAiConfig(),
         responseMimeType: "application/json",
         temperature: 0.2
       }
     });
 
-    const responseText = response.text || '{}';
+    const responseText = readSafeGeneratedText(response);
     const cleaned = responseText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
     const result = JSON.parse(cleaned);
     if (!result || typeof result !== 'object' || !Array.isArray(result.questionEvaluations)) throw new Error('Evaluation engine returned an invalid grading structure');

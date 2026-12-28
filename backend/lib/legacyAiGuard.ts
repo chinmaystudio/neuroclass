@@ -1,3 +1,4 @@
+import { AiSafetyBlockedError } from './educationalAiSafety';
 import { NextRequest, NextResponse } from 'next/server';
 import { withCors } from './cors';
 import { requireAuth } from './requireAuth';
@@ -35,6 +36,7 @@ export async function requireTeacherAi(request: NextRequest, bucket: string) {
 }
 
 export function legacyAiFailure(request: Request, error: unknown, fallback: string) {
+  if (error instanceof AiSafetyBlockedError) return legacyAiReply(request, { error: error.message, code: 'ai_content_blocked' }, 422);
   if (error instanceof ApiError) return legacyAiReply(request, { error: error.message, code: error.code }, error.status);
   // Provider errors can contain user prompts or uploaded student data; never log raw errors.
   console.warn('[legacy-ai] request failed');

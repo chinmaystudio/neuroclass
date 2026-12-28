@@ -81,27 +81,39 @@ describe('legacy teacher AI endpoints', () => {
     expect(generateContent).not.toHaveBeenCalled();
   });
   it('normalizes paper schema and recomputes totals from validated questions', async () => {
-    generateContent.mockResolvedValueOnce({ text: JSON.stringify({ title: 'Fixture', totalMarks: 999, questions: [{ number: 'Q1', text: 'Add 1+1', marks: 5, expectedAnswer: '2' }] }) });
+    generateContent.mockResolvedValueOnce({ candidates: [{ finishReason: 'STOP' }], text: JSON.stringify({ title: 'Fixture', totalMarks: 999, questions: [{ number: 'Q1', text: 'Add 1+1', marks: 5, expectedAnswer: '2' }] }) });
     const result = await analyze.POST(nextRequest({ questionPaper: 'fixture question', subject: 'Math' }));
     expect(result.status).toBe(200);
     expect(await result.json()).toMatchObject({ totalMarks: 5, subject: 'Math', questions: [{ questionNumber: 'Q1', maxMarks: 5 }] });
     expect(result.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN);
+    const config = generateContent.mock.calls[0][0].config;
+    expect(config.safetySettings).toHaveLength(4);
+    expect(config.safetySettings.every((s: any) => s.threshold === 'BLOCK_MEDIUM_AND_ABOVE')).toBe(true);
   });
   it('does not trust fabricated marks, totals, labels or plagiarism claims', async () => {
-    generateContent.mockResolvedValueOnce({ text: JSON.stringify({
+    generateContent.mockResolvedValueOnce({ candidates: [{ finishReason: 'STOP' }], text: JSON.stringify({
       criteriaScores: [{ name: 'Content', maxMarks: 999, scoreObtained: 4 }], finalGrade: 'A', plagiarismScore: 0,
     }) });
     const r = await assignment.POST(nextRequest({ studentSubmission: 'fixture', studentName: 'PRIVATE_STUDENT', rubric: [{ name: 'Content', maxMarks: 5 }] }));
     expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ finalGrade: 'Review required', totalScore: 4, plagiarismScore: null, criteriaScores: [{ maxMarks: 5 }] });
     expect(JSON.stringify(generateContent.mock.calls)).not.toContain('PRIVATE_STUDENT');
-    generateContent.mockResolvedValueOnce({ text: JSON.stringify({ totalMarksObtained: 999, totalMarksPossible: 999, grade: 'A', questionEvaluations: [{ questionNumber: 'Q1', marksAwarded: 3, marksAllocated: 77 }] }) });
+    generateContent.mockResolvedValueOnce({ candidates: [{ finishReason: 'STOP' }], text: JSON.stringify({ totalMarksObtained: 999, totalMarksPossible: 999, grade: 'A', questionEvaluations: [{ questionNumber: 'Q1', marksAwarded: 3, marksAllocated: 77 }] }) });
     const result = await evaluate.POST(nextRequest({ analyzedQuestionPaper: paper, studentAnswerSheet: 'fixture' }));
     expect(result.status).toBe(200);
     expect(await result.json()).toMatchObject({ totalMarksObtained: 3, totalMarksPossible: 10, percentage: 30, grade: 'Review required', questionEvaluations: [{ marksAllocated: 10, marksAwarded: 3 }] });
   });
+  it('returns a generic 422 for blocked content without reading or exposing provider output', async () => {
+    generateContent.mockResolvedValueOnce({promptFeedback:{blockReason:'SAFETY'}, get text(){throw new Error('PRIVATE_PROVIDER_TEXT');}});
+    const r=await analyze.POST(nextRequest({questionPaper:'fixture',subject:'Math'}));
+    expect(r.status).toBe(422);
+    const json=await r.json();
+    expect(json.code).toBe('ai_content_blocked');
+    expect(JSON.stringify(json)).not.toContain('PRIVATE_PROVIDER_TEXT');
+    expect(r.headers.get('Cache-Control')).toContain('no-store');
+  });
   it('fails without saving invalid AI scores and does not expose provider exceptions', async () => {
-    generateContent.mockResolvedValueOnce({ text: JSON.stringify({ questionEvaluations: [{ questionNumber: 'Q1', marksAwarded: 88 }] }) });
+    generateContent.mockResolvedValueOnce({ candidates: [{ finishReason: 'STOP' }], text: JSON.stringify({ questionEvaluations: [{ questionNumber: 'Q1', marksAwarded: 88 }] }) });
     expect((await evaluate.POST(nextRequest({ analyzedQuestionPaper: paper, studentAnswerSheet: 'fixture' }))).status).toBe(502);
     generateContent.mockRejectedValueOnce(new Error('PRIVATE_PROMPT_FIXTURE'));
     const r = await analyze.POST(nextRequest({ questionPaper: 'fixture' }));
@@ -113,7 +125,9 @@ describe('legacy teacher AI endpoints', () => {
 describe('AI generation and classroom tutor entrypoint', () => {
   it('requires teacher for test generation and a functioning quota for valid teachers', async () => {
     role = 'student';
-    expect((await hono('/api/ai/generate-test', {})).status).toBe(403);
+    const unauthorized = await hono('/api/ai/generate-test', {});
+    expect(unauthorized.status).toBe(403);
+    expect(unauthorized.headers.get('Cache-Control')).toContain('no-store');
     role = 'teacher';
     quota = { data: null, error: {} };
     expect((await hono('/api/ai/generate-test', {})).status).toBe(503);

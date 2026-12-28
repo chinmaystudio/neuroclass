@@ -1,3 +1,4 @@
+import { educationalAiConfig, readSafeGeneratedText } from '../../../lib/educationalAiSafety';
 import { normalizePaperDraft } from '../../../lib/paperValidation';
 import { requireTeacherAi, legacyAiReply, legacyAiFailure } from '../../../lib/legacyAiGuard';
 import { readBoundedObject } from '../../../lib/boundedRequest';
@@ -71,13 +72,13 @@ export async function POST(req: NextRequest) {
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
       contents: { parts },
-      config: {
+      config: { ...educationalAiConfig(),
         responseMimeType: "application/json",
         temperature: 0.2
       }
     });
 
-    const responseText = response.text || "{}";
+    const responseText = readSafeGeneratedText(response);
     const cleaned = responseText.trim().replace(/^```json/, '').replace(/```$/, '');
     
     return legacyAiReply(req, normalizePaperDraft(JSON.parse(cleaned), subject));

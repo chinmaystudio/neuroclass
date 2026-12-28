@@ -1,3 +1,4 @@
+import { AiSafetyBlockedError } from '../lib/educationalAiSafety';
 import { cors } from 'hono/cors';
 import { isOriginAllowed } from '../lib/cors';
 import { ApiError, badRequest, db, unavailable } from '../modules/core/http';
@@ -102,6 +103,7 @@ const withHandlerErrors = async (c: Context, handler: () => Promise<Response>) =
   try {
     return await handler();
   } catch (error) {
+    if (error instanceof AiSafetyBlockedError) return c.json({ error: error.message, code: 'ai_content_blocked' }, 422);
     if (error instanceof ApiError) return c.json({ error: error.message, code: error.code }, error.status as any);
     // Upstream provider errors may contain private prompts; return a generic message.
     console.warn('[ai] request failed');
@@ -109,6 +111,7 @@ const withHandlerErrors = async (c: Context, handler: () => Promise<Response>) =
   }
 };
 
+aiApp.use('*', async (c, next) => { await next(); c.header('Cache-Control', 'private, no-store'); });
 aiApp.use('*', cors({
   origin: (origin) => (origin && isOriginAllowed(origin) ? origin : null),
   allowMethods: ['GET', 'POST', 'OPTIONS'],
