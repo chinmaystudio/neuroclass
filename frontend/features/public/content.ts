@@ -21,7 +21,7 @@ export const GUIDES: Guide[] = [
         bullets: [
           'The token inherits your role. A teacher token acts as a teacher; a student token acts as a student.',
           'The AI never gets more than your account can do. The same database rules and permission checks apply.',
-          'You can revoke a token at any time, and the AI client loses access within a minute.',
+          'You can revoke a token at any time. Revoked access is rejected.',
         ],
       },
       {
@@ -228,7 +228,7 @@ export const GUIDES: Guide[] = [
       {
         heading: 'Take a test',
         paragraphs: [
-          'Open tests appear on your home page and under Tests. Before you start you’ll see the duration, marks, instructions and exactly which checks are on. The timer is kept by the server and your answers save automatically, so a refresh or a dropped connection won’t lose your work.',
+          'Open tests appear on your home page and under Tests. Before you start you’ll see the duration, marks, instructions and exactly which checks are on. The server controls the timer. Watch the save indicator and confirm that the server acknowledged your submission. If the connection drops during submission, reconnect and check your attempt with your teacher.',
           'For coding questions you can run your code against sample cases before you submit.',
         ],
       },
@@ -251,7 +251,7 @@ export const GUIDES: Guide[] = [
 export type PublicRoute = { path: string; title: string; description: string; changefreq: 'weekly' | 'monthly' | 'yearly'; priority: number };
 
 export const PUBLIC_ROUTES: PublicRoute[] = [
-  { path: '/', title: 'NeuroClass: classrooms, tests and verified attendance', description: 'Run your classroom, auto-graded and proctored tests, assignments and verified attendance in one place, with privacy built in.', changefreq: 'weekly', priority: 1 },
+  { path: '/', title: 'NeuroClass: classroom and learning management system', description: 'Manage classrooms, online tests, coding assignments, attendance and AI-assisted learning materials for teachers and students with NeuroClass.', changefreq: 'weekly', priority: 1 },
   { path: '/help', title: 'Help and guides', description: 'Step-by-step guides for teachers and students: classrooms, tests, proctoring, attendance and results.', changefreq: 'monthly', priority: 0.8 },
   ...GUIDES.map((g) => ({ path: `/help/${g.slug}`, title: g.title, description: g.description, changefreq: 'monthly' as const, priority: 0.7 })),
   { path: '/about', title: 'About NeuroClass', description: 'Why NeuroClass exists, what it does, and the principles behind its proctoring and attendance features.', changefreq: 'monthly', priority: 0.6 },

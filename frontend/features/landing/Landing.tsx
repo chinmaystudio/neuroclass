@@ -8,7 +8,7 @@ import { BookOpen, ClipboardList, Code2, LayoutDashboard, MessageCircle, ShieldC
 const FEATURES = [
   { icon: <Users size={22} />, title: 'Classrooms with a join code', body: 'Create a class, share its code, and every student who joins is on your roster. Tests, assignments and materials stay inside that class.' },
   { icon: <ClipboardList size={22} />, title: 'Tests that grade themselves', body: 'Multiple choice, numerical, written, coding and file-upload questions on a server-controlled timer. Objective answers are marked automatically; you grade the rest and release results when you’re ready.' },
-  { icon: <ShieldCheck size={22} />, title: 'Fair, private proctoring', body: 'Face presence, gaze and identity checks run on the student’s own device. Only signals reach the server, video is never uploaded, and nothing fails a student automatically.' },
+  { icon: <ShieldCheck size={22} />, title: 'Proctoring for teacher review', body: 'The device estimates face presence and gaze. For an identity check, a photo is sent for matching. Proctoring signals help a teacher review an attempt; they are not proof of misconduct.' },
   { icon: <UserCheck size={22} />, title: 'Verified attendance', body: 'Open a session and students confirm from their own phones: inside the classroom area, signed in, and matched to their Face ID.' },
   { icon: <Code2 size={22} />, title: 'Coding exams and assignments', body: 'A built-in editor in 13 languages with sample and hidden test cases. Student code is never run on the main server.' },
   { icon: <MessageCircle size={22} />, title: 'A class assistant that cites its sources', body: 'Students ask questions and get answers drawn only from the materials you added to that class, with a note when they don’t cover it.' },
@@ -33,7 +33,7 @@ export const Landing: React.FC<{ onSignIn: () => void; onSignUp: () => void }> =
           Run your classroom, tests and attendance in one place
         </h1>
         <p className="mt-4 max-w-xl text-[1.0625rem] leading-7 text-ink-2">
-          NeuroClass brings classrooms, auto-graded and proctored tests, assignments and verified attendance together, with privacy built in from the start.
+          NeuroClass is a learning management system for teachers and students. Manage assignments, online exams, coding exercises and attendance, and use an AI tutor with classroom materials.
         </p>
         <div className="mt-8 flex flex-wrap gap-3">
           <Button size="lg" onClick={onSignUp}>Create an account</Button>

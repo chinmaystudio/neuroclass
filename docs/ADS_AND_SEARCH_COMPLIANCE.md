@@ -4,15 +4,7 @@ What Google requires for a site to show AdSense ads and to be indexed, how Neuro
 
 ## Google Search (indexing)
 
-| Requirement (Search Essentials) | NeuroClass |
-|---|---|
-| Googlebot isn’t blocked | `robots.txt` allows everything public; it disallows only `/teacher`, `/student`, `/attendance`, `/ui-kit`, which are private signed-in screens. |
-| The page works (HTTP 200, not an error) | Public pages are real files: `/help.html`, `/privacy.html` and so on, served at clean URLs. Unknown URLs show a "Page not found" page marked `noindex` instead of silently redirecting home. |
-| Indexable content | Original guides (`/help/*`), About, Contact, Privacy and Terms, all linked from the header and footer. Each page has its own title, description and canonical URL in the HTML before JavaScript runs. |
-| Spam policies (no cloaking, doorways, hidden text, scaled low-value content) | One version of each page for users and crawlers; content describes the real product. |
-| Best practices | `sitemap.xml` lists every public page; descriptive titles; one `<h1>` per page; mobile-friendly; HTTPS; structured data (`WebSite`). |
-
-**Search Console:** add the property `https://neuroclass.pages.dev/` (URL-prefix). Verify it with the HTML tag method: put the token in `VITE_GOOGLE_SITE_VERIFICATION` on Cloudflare Pages and redeploy. Then submit `https://neuroclass.pages.dev/sitemap.xml`.
+See [Search release checks](SEARCH_RELEASE_CHECKS.md) for current eligibility requirements, static HTML and route behavior, tests and Search Console submission steps.
 
 ## Google AdSense
 

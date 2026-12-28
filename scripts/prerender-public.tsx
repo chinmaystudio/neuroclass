@@ -1,0 +1,29 @@
+/** Build only. Never import application sessions, rosters, student records or credentials here. */
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { StaticRouter, Routes, Route, Link } from 'react-router-dom';
+import { Landing } from '../frontend/features/landing/Landing';
+import { AboutPage, ContactPage, NotFoundPage, PrivacyPage, TermsPage } from '../frontend/features/public/InfoPages';
+import { HelpIndexPage, GuidePage } from '../frontend/features/public/HelpPages';
+
+// The same route components supply HTML to visitors and crawlers. The browser
+// mounts the normal application over this markup to enable account actions.
+export function renderPublicPage(url: string) {
+  return renderToStaticMarkup(
+    <StaticRouter location={url}>
+      <header className="border-b border-line bg-surface px-6 py-3">
+        <nav aria-label="Main navigation" className="mx-auto flex max-w-6xl gap-5">
+          <Link to="/">NeuroClass</Link><Link to="/help">Help and guides</Link><Link to="/about">About</Link>
+        </nav>
+      </header>
+      <noscript><p>Public guides are available without JavaScript. Enable JavaScript to sign in or use classroom tools.</p></noscript>
+      <Routes>
+        <Route path="/" element={<Landing onSignIn={() => {}} onSignUp={() => {}} />} />
+        <Route path="/help" element={<HelpIndexPage />} /><Route path="/help/:slug" element={<GuidePage />} />
+        <Route path="/about" element={<AboutPage />} /><Route path="/contact" element={<ContactPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} /><Route path="/terms" element={<TermsPage />} />
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+    </StaticRouter>
+  );
+}

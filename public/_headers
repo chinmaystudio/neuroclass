@@ -6,3 +6,37 @@
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+# Signed-in and utility routes are not search landing pages.
+/teacher
+  X-Robots-Tag: noindex, nofollow
+
+/teacher/*
+  X-Robots-Tag: noindex, nofollow
+
+/student
+  X-Robots-Tag: noindex, nofollow
+
+/student/*
+  X-Robots-Tag: noindex, nofollow
+
+/auth/*
+  X-Robots-Tag: noindex, nofollow
+
+/attendance/*
+  X-Robots-Tag: noindex, nofollow
+
+/ui-kit
+  X-Robots-Tag: noindex, nofollow
+
+/portal
+  X-Robots-Tag: noindex, nofollow
+
+/portal.html
+  X-Robots-Tag: noindex, nofollow
+
+/404
+  X-Robots-Tag: noindex, nofollow
+
+/404.html
+  X-Robots-Tag: noindex, nofollow

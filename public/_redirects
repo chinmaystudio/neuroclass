@@ -1,3 +1,11 @@
-# Single-page app routing is Cloudflare Pages' default when there is no 404.html.
-# A catch-all "/* /index.html 200" rule here would hide robots.txt, sitemap.xml
-# and the per-page HTML files, so it is intentionally absent.
+# Rewrite only application deep links to a private noindex shell. Use its clean
+# URL: rewriting to /portal.html lets Pages redirect the browser to /portal.
+/teacher /portal 200
+/student /portal 200
+/attendance/mobile-handoff /portal 200
+/attendance/teacher /portal 200
+/attendance/student /portal 200
+/auth/callback /portal 200
+/ui-kit /portal 200
+/teacher/* /portal 200
+/student/* /portal 200
