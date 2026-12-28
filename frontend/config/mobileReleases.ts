@@ -4,7 +4,21 @@
  * See docs/MOBILE_DOWNLOAD.md before populating either entry.
  */
 export const mobileReleaseManifest: { android: unknown; ios: unknown } = {
-  android: null,
+  android: {
+    channel: 'beta',
+    verified: true,
+    nonDebuggable: true,
+    deviceQaPassed: false,
+    packageName: 'com.app.neuroclassmobile',
+    version: '2.0.0',
+    build: 20,
+    bytes: 59975443,
+    sha256: 'ebaeb8b2ee597f4ad580076da873ed54c70c777efa6b05ab6d8ad84d9ca6031e',
+    signerSha256: '25084d14043afae5e6dfd40d67ca4bbf1b6c7157d15fc9eb56d229b060fac669',
+    sourceCommit: 'f94eadd84f0cd4a3d14061ed0527c6264ccd264f',
+    tag: 'android-v2.0.0-20-beta',
+    asset: 'NeuroClass-2.0.0-20-beta-release.apk',
+  },
   ios: null,
 };
 

@@ -58,7 +58,13 @@ assert(!/href="[^"]*(?:\/actions\/|\/artifacts\/|releases\/latest|apk-v1|debug\.
 if(mobileDownloads.android){
   assert(html.includes('href="'+mobileDownloads.android.url+'"'));assert(html.includes(mobileDownloads.android.sha256));
   assert(html.includes(mobileDownloads.android.channel === 'beta' ? 'Android early-access beta' : 'Stable release available'));
-  if (mobileDownloads.android.channel === 'beta') assert(html.includes('not for protected exams'));
+  assert(html.includes(mobileDownloads.android.signerSha256), 'published signing certificate digest is missing');
+  assert(html.includes((mobileDownloads.android.bytes / 1048576).toFixed(1) + ' MiB'), 'published installer size is missing');
+  assert.equal((html.match(/href="[^"]+\.apk"/gi) || []).length, 1, 'publish exactly one pinned Android installer link');
+  if (mobileDownloads.android.channel === 'beta') {
+    assert(html.includes('not for protected exams'));
+    assert.equal(html.includes('Physical-device testing is not complete.'), !mobileDownloads.android.deviceQaPassed);
+  }
 }else{assert(html.includes('Public release pending'));assert(!/href="[^"]+\.apk"/i.test(html));}
 if(mobileDownloads.ios){assert(html.includes('href="'+mobileDownloads.ios.url+'"'));}else{assert(!/href="https:\/\/apps\.apple\.com/i.test(html));}
 console.log('Beta/stable/pending UI, signing and device-QA gates, versioned URL allowlist, negative candidates, /download prerender, sitemap, 3 homepage entry points and both platform states passed.');
