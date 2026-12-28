@@ -26,3 +26,17 @@ if(links.length){
 const ads=file('frontend/features/public/PublicLayout.tsx'), analytics=file('frontend/database/analytics.ts');
 assert(!/adsbygoogle|googlesyndication\.com/.test(ads) && !/ReactGA|gtag\(|createElement\(/.test(analytics),'optional tags should be disabled');
 console.log('Privacy, terms and contact static checks passed.');
+
+// Long policies stay navigable in the HTML that people receive before JS starts.
+for (const [kind,page] of [['privacy',docs.privacy],['terms',docs.terms]]) {
+  const ids = [...page.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
+  assert.equal(ids.length,new Set(ids).size,kind+' page contains duplicate IDs');
+  const fragments = [...page.matchAll(/href="#([^"]+)"/g)].map(m=>m[1]);
+  assert(fragments.every(target=>ids.includes(target)),kind+' page has a broken jump link');
+  const headings = [...page.matchAll(/<h2\b[^>]*\bid="([^"]+)"[^>]*>\d+\./g)].map(m=>m[1]);
+  assert(headings.length>=10 && headings.every(h=>fragments.includes(h)),kind+' contents do not cover the policy');
+  assert(ids.includes(kind+'-summary') && ids.includes(kind+'-contents'),kind+' lacks its summary or contents');
+  assert(page.includes('Back to contents'),kind+' has no return navigation');
+  const plain = page.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,' ').replace(/<[^>]+>/g,' ').replace(/&[^;]+;/g,' ').replace(/\s+/g,' ').trim();
+  console.log(kind+': '+headings.length+' linked sections, '+plain.split(' ').length+' words including navigation.');
+}
