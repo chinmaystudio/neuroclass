@@ -11,11 +11,13 @@
  */
 import { authenticateToken } from '../tokens/service';
 import { callTool, listTools } from './tools';
-import type { AuthedUser } from '../core/http';
+import { ApiError, rateLimit, type AuthedUser } from '../core/http';
+import { readBoundedJson } from '../../lib/boundedRequest';
 
 const PROTOCOL_VERSION = '2025-06-18';
 const SERVER_INFO = { name: 'neuroclass', version: '1.0.0' };
 const MAX_BODY = 1_000_000;
+const MAX_BATCH = 20;
 
 type JsonRpcRequest = { jsonrpc?: string; id?: number | string | null; method: string; params?: any };
 type JsonRpcResponse = { jsonrpc: '2.0'; id: number | string | null } & ({ result: unknown } | { error: { code: number; message: string; data?: unknown } });
@@ -31,8 +33,8 @@ function respond(id: number | string | null, out: Promise<unknown>): Promise<Jso
     (err) => {
       const anyErr = err as { status?: number; message?: string; code?: number; data?: unknown };
       const code = anyErr.status === 404 ? E.methodNotFound : anyErr.status === 400 ? E.invalidParams : anyErr.status === 403 ? -32001 : typeof anyErr.code === 'number' ? anyErr.code : E.internal;
-      const message = anyErr.message ?? 'Internal server error.';
-      return { jsonrpc: '2.0', id, error: { code, message, data: anyErr.data } };
+      const message = err instanceof ApiError || (anyErr.status === 400 || anyErr.status === 404) ? anyErr.message ?? 'Request failed.' : 'Internal server error.';
+      return { jsonrpc: '2.0', id, error: { code, message, data: undefined } };
     },
   );
 }
@@ -58,7 +60,7 @@ async function dispatchOne(user: AuthedUser, req: JsonRpcRequest): Promise<JsonR
     })).catch((err) => {
       // Tool-execution errors come back in the result (isError: true) so the
       // model can read them and recover, rather than as transport errors.
-      const message = (err as { message?: string }).message ?? String(err);
+      const message = err instanceof ApiError ? err.message : 'Tool execution failed. Check your inputs and try again.';
       return { content: [{ type: 'text', text: `Error: ${message}` }], isError: true };
     }));
   }
@@ -81,7 +83,7 @@ function corsHeaders(origin: string | null) {
 /** Handles POST /api/mcp. Returns a plain JSON-RPC response. */
 export async function handleMcp(request: Request): Promise<Response> {
   const origin = request.headers.get('origin');
-  const base = { 'content-type': 'application/json', ...corsHeaders(origin) } as Record<string, string>;
+  const base = { 'content-type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...corsHeaders(origin) } as Record<string, string>;
 
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(origin) });
   if (request.method === 'GET') {
@@ -90,23 +92,44 @@ export async function handleMcp(request: Request): Promise<Response> {
   }
   if (request.method !== 'POST') return new Response(JSON.stringify({ error: 'Method not allowed' }), { status: 405, headers: { ...base, allow: 'POST, OPTIONS' } });
 
-  const token = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  const token = /^Bearer\s+(\S+)\s*$/i.exec(request.headers.get('authorization') || '')?.[1] || '';
   if (!token) return new Response(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Authentication is required. Pass "Authorization: Bearer nc_live_…".' } }), { status: 401, headers: { ...base, 'www-authenticate': 'Bearer realm="NeuroClass MCP"' } });
-  const length = Number(request.headers.get('content-length') || 0);
-  if (length > MAX_BODY) return new Response(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request is too large.' } }), { status: 413, headers: base });
-
-  const user = await authenticateToken(token);
+  const user = await authenticateToken(token).catch(() => null);
   if (!user) return new Response(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Token is invalid, expired or revoked.' } }), { status: 401, headers: base });
 
   let payload: unknown;
   try {
-    payload = await request.json();
-  } catch {
-    return new Response(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: E.parse, message: 'Request body is not valid JSON.' } }), { status: 400, headers: base });
+    rateLimit('mcp:' + user.id, 120, 60_000);
+    payload = await readBoundedJson(request, MAX_BODY);
+  } catch (error) {
+    const status = error instanceof ApiError ? error.status : 400;
+    const code = status === 413 ? E.invalidRequest : status === 429 ? -32002 : E.parse;
+    const message = status === 413 ? 'Request is too large.' : status === 429 ? 'Too many requests.' : 'Request body is not valid JSON.';
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code, message } }), { status, headers: base });
   }
 
-  const requests = Array.isArray(payload) ? payload as JsonRpcRequest[] : [payload as JsonRpcRequest];
-  const results = (await Promise.all(requests.map((r) => dispatchOne(user, r ?? ({} as any))))).filter((r): r is JsonRpcResponse => r !== null);
+  const requests = Array.isArray(payload) ? payload : [payload];
+  if (requests.length === 0 || requests.length > MAX_BATCH) {
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: E.invalidRequest, message: 'Invalid or oversized request batch.' } }), { status: 400, headers: base });
+  }
+  const results: JsonRpcResponse[] = [];
+  for (const raw of requests) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      results.push({ jsonrpc: '2.0', id: null, error: { code: E.invalidRequest, message: 'Invalid JSON-RPC request.' } });
+      continue;
+    }
+    const r = raw as JsonRpcRequest;
+    if (r.jsonrpc !== '2.0' || typeof r.method !== 'string' || !r.method || r.method.length > 128 ||
+        (r.id !== undefined && r.id !== null && typeof r.id !== 'string' && typeof r.id !== 'number')) {
+      results.push({ jsonrpc: '2.0', id: null, error: { code: E.invalidRequest, message: 'Invalid JSON-RPC request.' } });
+      continue;
+    }
+    // The supported MCP notification is non-mutating. Do not execute tools from
+    // id-less messages that have no response path.
+    if (r.id === undefined) continue;
+    const result = await dispatchOne(user, r);
+    if (result) results.push(result);
+  }
   if (results.length === 0) return new Response(null, { status: 202, headers: base }); // notifications only
   const body = Array.isArray(payload) ? results : results[0];
   return new Response(JSON.stringify(body), { status: 200, headers: { ...base, 'Mcp-Protocol-Version': PROTOCOL_VERSION } });

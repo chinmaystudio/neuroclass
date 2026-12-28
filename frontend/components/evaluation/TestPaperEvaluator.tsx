@@ -235,6 +235,7 @@ export const TestPaperEvaluator: React.FC = () => {
 
       const result = await response.json();
       
+      if (!Number.isFinite(result.totalMarksObtained) || !Number.isFinite(result.totalMarksPossible) || result.totalMarksPossible <= 0 || result.totalMarksObtained < 0 || result.totalMarksObtained > result.totalMarksPossible || !Array.isArray(result.questionEvaluations) || result.questionEvaluations.length !== activePaper.questions.length) throw new Error('Incomplete paper evaluation. Review manually.');
       // Capture evaluations locally and sync
       const savedRecord = await saveEvaluation({
         type: 'test-paper',
@@ -242,10 +243,10 @@ export const TestPaperEvaluator: React.FC = () => {
         rollNumber,
         subject: activePaper.subject,
         assessmentName: activePaper.title,
-        marksObtained: result.totalMarksObtained ?? 0,
-        totalMarks: result.totalMarksPossible ?? activePaper.totalMarks,
-        percentage: result.percentage ?? Math.round(((result.totalMarksObtained ?? 0) / (result.totalMarksPossible ?? activePaper.totalMarks)) * 100),
-        grade: result.grade ?? 'B',
+        marksObtained: result.totalMarksObtained,
+        totalMarks: result.totalMarksPossible,
+        percentage: Math.round(result.totalMarksObtained / result.totalMarksPossible * 100),
+        grade: 'Review required',
         feedback: result.overallFeedback ?? '',
         strengths: result.strengths || [],
         weaknesses: result.weaknesses || [],

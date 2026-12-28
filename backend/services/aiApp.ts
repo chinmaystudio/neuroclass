@@ -1,6 +1,8 @@
 import { cors } from 'hono/cors';
 import { isOriginAllowed } from '../lib/cors';
-import { durableRateLimit } from '../modules/core/http';
+import { ApiError, badRequest, db, unavailable } from '../modules/core/http';
+import { readBoundedObject } from '../lib/boundedRequest';
+import { requireAiQuota } from '../lib/legacyAiGuard';
 import type { Context } from 'hono';
 import { aiGenerationService } from './aiGenerationService';
 import { Hono } from 'hono';
@@ -9,27 +11,22 @@ import { supabase } from '../database/supabase';
 
 const boundedText = (value: unknown, field: string, maxLength: number): string => {
   if (typeof value !== 'string' || value.trim().length === 0) {
-    throw new Error(`${field} is required`);
+    throw badRequest(`${field} is required`);
   }
   const normalized = value.trim();
-  if (normalized.length > maxLength) throw new Error(`${field} is too long`);
+  if (normalized.length > maxLength) throw badRequest(`${field} is too long`);
   return normalized;
 };
 
-const getObjectBody = async (c: Context): Promise<Record<string, unknown>> => {
-  const body = await c.req.json().catch(() => null);
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    throw new Error('A JSON object request body is required');
-  }
-  return body as Record<string, unknown>;
-};
+const getObjectBody = async (c: Context): Promise<Record<string, unknown>> =>
+  readBoundedObject(c.req.raw, 64_000);
 
 const validateTestBody = (body: Record<string, unknown>) => {
   const topic = boundedText(body.topic, 'topic', 160);
   const subject = boundedText(body.subject, 'subject', 120);
   const difficultyValue = String(body.difficulty);
   if (!['Easy', 'Medium', 'Hard', 'Adaptive'].includes(difficultyValue)) {
-    throw new Error('difficulty is invalid');
+    throw badRequest('difficulty is invalid');
   }
   const difficulty = difficultyValue as 'Easy' | 'Medium' | 'Hard' | 'Adaptive';
 
@@ -37,13 +34,13 @@ const validateTestBody = (body: Record<string, unknown>) => {
   const durationMins = Number(body.durationMins ?? 45);
   const totalMarks = Number(body.totalMarks ?? 50);
   if (!Number.isInteger(questionCount) || questionCount < 1 || questionCount > 20) {
-    throw new Error('questionCount must be between 1 and 20');
+    throw badRequest('questionCount must be between 1 and 20');
   }
   if (!Number.isInteger(durationMins) || durationMins < 5 || durationMins > 300) {
-    throw new Error('durationMins must be between 5 and 300');
+    throw badRequest('durationMins must be between 5 and 300');
   }
   if (!Number.isInteger(totalMarks) || totalMarks < questionCount || totalMarks > 500) {
-    throw new Error('totalMarks is invalid');
+    throw badRequest('totalMarks is invalid');
   }
 
   const instructions = body.instructions == null
@@ -92,7 +89,7 @@ const validateAssignmentBody = (body: Record<string, unknown>) => {
   const difficulty = boundedText(body.difficulty, 'difficulty', 30);
   const totalMarks = Number(body.totalMarks ?? 100);
   if (!Number.isInteger(totalMarks) || totalMarks < 1 || totalMarks > 500) {
-    throw new Error('totalMarks must be between 1 and 500');
+    throw badRequest('totalMarks must be between 1 and 500');
   }
   const instructions = body.instructions == null
     ? ''
@@ -105,9 +102,10 @@ const withHandlerErrors = async (c: Context, handler: () => Promise<Response>) =
   try {
     return await handler();
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Paid AI request failed';
-    console.error('Paid AI request failed:', error);
-    return c.json({ error: message }, 400);
+    if (error instanceof ApiError) return c.json({ error: error.message, code: error.code }, error.status as any);
+    // Upstream provider errors may contain private prompts; return a generic message.
+    console.warn('[ai] request failed');
+    return c.json({ error: 'Unable to complete the AI request.' }, 502);
   }
 };
 
@@ -125,22 +123,22 @@ aiApp.options('*', (c) => c.body(null, 204));
  * are no longer gated by an x402 payment. They now require a valid NeuroClass
  * session and are rate limited per user instead of being open to anyone.
  */
-const requireAiUser = async (c: Context, limitPerHour: number) => {
-  const token = c.req.header('authorization')?.replace(/^Bearer\s+/i, '');
-  if (!token) return { error: c.json({ error: 'Authentication is required.' }, 401) };
+const requireAiUser = async (c: Context, limitPerHour: number, teacherOnly = false) => {
+  const token = /^Bearer\s+(\S+)\s*$/i.exec(c.req.header('authorization') || '')?.[1];
+  if (!token || token.length < 20 || token.length > 4096) return { error: c.json({ error: 'Authentication is required.' }, 401) };
   const { data: authData, error: authError } = await supabase.auth.getUser(token);
   if (authError || !authData.user) return { error: c.json({ error: 'Authentication is invalid or expired.' }, 401) };
-  try {
-    // Durable across serverless instances (Postgres-backed).
-    await durableRateLimit(`ai:${c.req.path}`, authData.user.id, limitPerHour, 3600);
-  } catch {
-    return { error: c.json({ error: 'You have reached the hourly AI generation limit. Please try again later.' }, 429) };
+  if (teacherOnly) {
+    const { data, error } = await db().from('users').select('role').eq('uid', authData.user.id).maybeSingle();
+    if (error) throw unavailable('Account verification is temporarily unavailable.');
+    if (data?.role !== 'teacher') return { error: c.json({ error: 'This AI tool is for teachers.' }, 403) };
   }
+  await requireAiQuota(authData.user.id, 'ai:' + c.req.path, limitPerHour);
   return { user: authData.user };
 };
 
 aiApp.post('/api/ai/generate-test', async (c) => withHandlerErrors(c, async () => {
-  const auth = await requireAiUser(c, 30);
+  const auth = await requireAiUser(c, 30, true);
   if ('error' in auth) return auth.error;
   const params = validateTestBody(await getObjectBody(c));
   const test = await aiGenerationService.generateTest(params);
@@ -148,7 +146,7 @@ aiApp.post('/api/ai/generate-test', async (c) => withHandlerErrors(c, async () =
 }));
 
 aiApp.post('/api/ai/generate-assignment', async (c) => withHandlerErrors(c, async () => {
-  const auth = await requireAiUser(c, 30);
+  const auth = await requireAiUser(c, 30, true);
   if ('error' in auth) return auth.error;
   const assignment = await aiGenerationService.generateAssignment(
     validateAssignmentBody(await getObjectBody(c)),
@@ -173,38 +171,39 @@ aiApp.post('/api/ai/project-idea', async (c) => withHandlerErrors(c, async () =>
 }));
 
 aiApp.post('/api/ai/classroom-answer', async (c) => withHandlerErrors(c, async () => {
+  const auth = await requireAiUser(c, 60);
+  if ('error' in auth) return auth.error;
+  const authData = { user: auth.user };
   const { classroomId, question, threadId, learnerProfile } = validateClassroomAnswerBody(await getObjectBody(c));
-  const token = c.req.header('authorization')?.replace(/^Bearer\s+/i, '');
-  if (!token) return c.json({ error: 'Authentication is required.' }, 401);
-  const { data: authData, error: authError } = await supabase.auth.getUser(token);
-  if (authError || !authData.user) return c.json({ error: 'Authentication is invalid or expired.' }, 401);
 
   let { data: membership, error: membershipError } = await (supabase.from('students') as any)
-    .select('id,name,roll_number,email')
+    .select('id,name,roll_number,email,user_id')
     .eq('user_id', authData.user.id)
     .eq('classroom_id', classroomId)
     .limit(1)
     .maybeSingle();
   const loginEmail = authData.user.email?.trim().toLowerCase();
-  if (!membership && loginEmail) {
+  if (!membershipError && !membership && loginEmail && authData.user.email_confirmed_at) {
     const fallback = await (supabase.from('students') as any)
-      .select('id,name,roll_number,email')
+      .select('id,name,roll_number,email,user_id')
       .eq('classroom_id', classroomId)
-      .ilike('email', loginEmail)
+      .ilike('email', loginEmail.replace(/[\\%_]/g, '\\$&'))
+      .is('user_id', null)
       .limit(1)
       .maybeSingle();
-    membership = fallback.data;
+    membership = fallback.data?.user_id == null && typeof fallback.data?.email === 'string' && fallback.data.email.trim().toLowerCase() === loginEmail ? fallback.data : null;
     membershipError = fallback.error;
   }
   if (membershipError || !membership) return c.json({ error: 'You are not enrolled in this classroom.' }, 403);
 
-  const { data: materials } = await (supabase.from('classroom_materials') as any)
+  const { data: materials, error: materialsError } = await (supabase.from('classroom_materials') as any)
     .select('name, mime_type, extracted_text, extraction_status')
     .eq('classroom_id', classroomId)
     .eq('extraction_status', 'ready')
     .order('created_at', { ascending: false })
     .limit(40);
-  const context = (materials || []).map((material: any) => `SOURCE: ${material.name} (${material.mime_type})\\n${String(material.extracted_text || '').slice(0, 12000)}`).join('\\n\\n');
+  if (materialsError) throw materialsError;
+  const context = (materials || []).map((material: any) => 'SOURCE: ' + String(material.name).slice(0, 240) + '\n' + String(material.extracted_text || '').slice(0, 1800)).join('\n\n').slice(0, 32_000);
 
   let thread: any = null;
   if (threadId) {
@@ -227,17 +226,18 @@ aiApp.post('/api/ai/classroom-answer', async (c) => withHandlerErrors(c, async (
     thread = data;
   }
 
-  const { data: history } = await (supabase.from('learning_messages') as any)
+  const { data: history, error: historyError } = await (supabase.from('learning_messages') as any)
     .select('role, content')
     .eq('thread_id', thread.id)
-    .order('created_at', { ascending: true })
+    .order('created_at', { ascending: false })
     .limit(20);
+  if (historyError) throw historyError;
   const previousProfile = (thread.learner_profile || {}) as any;
   const recentTopics = [...(Array.isArray(previousProfile.recentTopics) ? previousProfile.recentTopics : []), ...(learnerProfile.recentTopics || []), question.slice(0, 120)].slice(-6);
   const answer = await aiGenerationService.answerClassroomQuestion({
     question,
     context,
-    history: history || [],
+    history: (history || []).slice().reverse(),
     learnerProfile: { ...previousProfile, ...learnerProfile, recentTopics },
   });
   const { data: userMessage, error: userMessageError } = await (supabase.from('learning_messages') as any).insert({ thread_id: thread.id, role: 'user', content: question }).select('id').single();

@@ -46,8 +46,9 @@ export async function listTokens(user: AuthedUser): Promise<{ tokens: TokenRecor
 
 export async function createToken(user: AuthedUser, raw: unknown): Promise<TokenRecord & { token: string }> {
   const input = createSchema.parse(raw);
-  const { count } = await db().from('api_tokens').select('id', { count: 'exact', head: true }).eq('user_id', user.id).is('revoked_at', null);
-  if ((count ?? 0) >= MAX_TOKENS_PER_USER) throw badRequest(`You can have at most ${MAX_TOKENS_PER_USER} tokens. Revoke one you no longer need.`);
+  const { count, error: countError } = await db().from('api_tokens').select('id', { count: 'exact', head: true }).eq('user_id', user.id).is('revoked_at', null);
+  if (countError || count == null) dbFail('count tokens', countError);
+  if (count >= MAX_TOKENS_PER_USER) throw badRequest(`You can have at most ${MAX_TOKENS_PER_USER} tokens. Revoke one you no longer need.`);
   const { token, prefix, hash } = newToken();
   const expires = input.expiresInDays ? new Date(Date.now() + input.expiresInDays * 86400_000).toISOString() : null;
   const { data, error } = await db().from('api_tokens')
@@ -68,20 +69,17 @@ export async function revokeToken(user: AuthedUser, tokenId: string): Promise<{ 
   return { revoked: true };
 }
 
-const userCache = new Map<string, { user: AuthedUser; expires: number }>();
-
 /** Validates a presented token and returns the owner as an AuthedUser. Null on reject. */
 export async function authenticateToken(tokenValue: string | null | undefined): Promise<AuthedUser | null> {
   const hash = hashToken(tokenValue ?? '');
   if (!hash) return null;
-  const cached = userCache.get(hash);
-  if (cached && cached.expires > Date.now()) return cached.user;
+  // Never cache authorization: a revocation must be effective across every API instance.
   const { data: row, error } = await db().from('api_tokens')
     .select('id,user_id,expires_at,revoked_at').eq('token_hash', hash).maybeSingle();
   if (error || !row) return null;
   const r = row as { id: string; user_id: string; expires_at: string | null; revoked_at: string | null };
   if (r.revoked_at) return null;
-  if (r.expires_at && new Date(r.expires_at).getTime() < Date.now()) return null;
+  if (r.expires_at && (!Number.isFinite(Date.parse(r.expires_at)) || Date.parse(r.expires_at) <= Date.now())) return null;
   const { data: profile } = await db().from('users').select('uid,email,displayname,role').eq('uid', r.user_id).maybeSingle();
   if (!profile) return null;
   const synthetic = {
@@ -98,17 +96,10 @@ export async function authenticateToken(tokenValue: string | null | undefined): 
       updated_at: '',
     } as unknown as User,
   } as AuthedUser;
-  userCache.set(hash, { user: synthetic, expires: Date.now() + 60_000 });
   // Non-blocking: record that the token is in use so revoke-on-leak works.
   void db().from('api_tokens').update({ last_used_at: new Date().toISOString() }).eq('id', r.id).then(
     () => undefined,
     (e) => console.warn('[tokens] last_used update failed', e?.message),
   );
-  if (userCache.size > 500) {
-    const now = Date.now();
-    for (const [key, value] of userCache) if (value.expires < now) userCache.delete(key);
-  }
   return synthetic;
 }
-
-export function __clearTokenCacheForTests() { userCache.clear(); }

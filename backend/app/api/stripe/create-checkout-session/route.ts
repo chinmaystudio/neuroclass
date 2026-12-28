@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import Stripe from 'stripe';
-import { requireGatewayAuth } from '../../../../lib/aiGateway';
+import { GatewayError, requireGatewayAuth } from '../../../../lib/aiGateway';
 import { withCors } from '../../../../lib/cors';
 import { paymentsEnabled } from '../../../../lib/features';
 
@@ -11,45 +11,33 @@ export async function OPTIONS(request: Request) {
 }
 
 export async function POST(request: Request) {
-  // Payments are temporarily disabled. Before re-enabling, move the price and
-  // redirect URLs server-side: they are currently taken from the request body.
+  // Payments remain disabled until the operator configures trusted checkout settings.
   if (!paymentsEnabled()) {
     return withCors(NextResponse.json({ error: 'Payments are temporarily disabled.', code: 'payments_disabled' }, { status: 503 }), request.headers.get('origin'));
   }
   try {
     await requireGatewayAuth(request);
-    const body = await request.json();
-    
-    // In test mode, we just return a simulated session ID
-    // If STRIPE_SECRET_KEY is provided, we would use the real Stripe SDK
-    const stripeKey = process.env.STRIPE_SECRET_KEY || 'sk_test_mock';
-    
-    if (stripeKey.startsWith('sk_test_mock')) {
-      return withCors(NextResponse.json({
-        sessionId: 'cs_test_' + Math.random().toString(36).substring(7),
-        url: 'simulated_checkout_url'
-      }), request.headers.get('origin'));
+    // Checkout is disabled by default. If enabled, the server alone controls the price and redirect destinations.
+    const stripeKey = process.env.STRIPE_SECRET_KEY?.trim();
+    const priceId = process.env.STRIPE_CHECKOUT_PRICE_ID?.trim();
+    const configuredOrigin = process.env.APP_URL || 'https://neuroclass.pages.dev';
+    if (!stripeKey || stripeKey.startsWith('sk_test_mock') || !priceId || !/^price_[a-zA-Z0-9]+$/.test(priceId)) {
+      return withCors(NextResponse.json({ error: 'Checkout is not configured.' }, { status: 503 }), request.headers.get('origin'));
     }
-    
-    const stripe = new Stripe(stripeKey, { apiVersion: '2026-07-29.dahlia' as any });
-    
+    let origin: URL;
+    try { origin = new URL(configuredOrigin); } catch {
+      return withCors(NextResponse.json({ error: 'Checkout is not configured.' }, { status: 503 }), request.headers.get('origin'));
+    }
+    if (origin.protocol !== 'https:' || origin.username || origin.password) {
+      return withCors(NextResponse.json({ error: 'Checkout is not configured.' }, { status: 503 }), request.headers.get('origin'));
+    }
+    const stripe = new Stripe(stripeKey);
     const session = await stripe.checkout.sessions.create({
       payment_method_types: ['card'],
-      line_items: [
-        {
-          price_data: {
-            currency: 'usd',
-            product_data: {
-              name: body.productName || 'NeuroClass Service',
-            },
-            unit_amount: body.amount || 100, // $1.00 by default
-          },
-          quantity: 1,
-        },
-      ],
+      line_items: [{ price: priceId, quantity: 1 }],
       mode: 'payment',
-      success_url: body.successUrl || 'http://localhost:3000/success',
-      cancel_url: body.cancelUrl || 'http://localhost:3000/cancel',
+      success_url: new URL('/?checkout=success', origin).href,
+      cancel_url: new URL('/?checkout=cancelled', origin).href,
     });
     
     return withCors(NextResponse.json({
@@ -58,7 +46,8 @@ export async function POST(request: Request) {
     }), request.headers.get('origin'));
     
   } catch (error: any) {
-    console.error('[stripe] checkout failed', error?.message);
+    if (error instanceof GatewayError && error.status === 401) return withCors(NextResponse.json({ error: 'Authentication is required.' }, { status: 401 }), request.headers.get('origin'));
+    console.warn('[stripe] checkout failed');
     return withCors(NextResponse.json({ error: 'Unable to start checkout.' }, { status: 500 }), request.headers.get('origin'));
   }
 }

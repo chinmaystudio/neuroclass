@@ -1,7 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { requireTeacherAi, legacyAiReply, legacyAiFailure } from '../../../../lib/legacyAiGuard';
+import { readBoundedObject } from '../../../../lib/boundedRequest';
+import { NextRequest } from 'next/server';
 import { GoogleGenAI } from "@google/genai";
-import { withCors, handleOptions } from '../../../../lib/cors';
-import { boundedJsonSize, boundedString, parseImageDataUrl, requireAuth } from '../../../../lib/requireAuth';
+import { handleOptions } from '../../../../lib/cors';
+import { boundedString, parseImageDataUrl } from '../../../../lib/requireAuth';
+import { validateRubricScores } from '../../../../lib/rubricValidation';
 
 let aiClient: GoogleGenAI | null = null;
 
@@ -16,23 +19,19 @@ function getAIClient(): GoogleGenAI {
 
 export async function POST(req: NextRequest) {
   try {
-    const auth = await requireAuth(req);
+    const auth = await requireTeacherAi(req, 'evaluate-assignment');
     if ('response' in auth) return auth.response;
-    const body = await req.json();
-    if (!boundedJsonSize(body, 8_000_000)) {
-      return withCors(NextResponse.json({ error: 'Evaluation payload is too large.' }, { status: 413 }));
-    }
+    const body = await readBoundedObject(req, 8_000_000);
     const assignmentDescription = boundedString(body.assignmentDescription, 8_000);
     const subject = boundedString(body.subject, 160, 'General');
-    const studentName = boundedString(body.studentName, 160, 'Student');
     const studentSubmission = boundedString(body.studentSubmission, 7_000_000);
     const rubric = Array.isArray(body.rubric) ? body.rubric.slice(0, 20).map((item: any) => ({ name: boundedString(item?.name, 120), maxMarks: Math.max(0, Math.min(1000, Number(item?.maxMarks) || 0)) })).filter((item: any) => item.name && item.maxMarks > 0) : [];
-    if (!rubric.length || rubric.reduce((sum: number, item: any) => sum + item.maxMarks, 0) <= 0) {
-      return withCors(NextResponse.json({ error: 'A valid grading rubric is required.' }, { status: 400 }));
+    if (!rubric.length || new Set(rubric.map((r: any) => r.name)).size !== rubric.length || rubric.reduce((sum: number, item: any) => sum + item.maxMarks, 0) <= 0) {
+      return legacyAiReply(req, { error: 'A valid grading rubric is required.' }, 400);
     }
     
     if (!studentSubmission) {
-      return withCors(NextResponse.json({ error: "Missing student assignment submission." }, { status: 400 }));
+      return legacyAiReply(req, { error: "Missing student assignment submission." }, 400);
     }
 
     const ai = getAIClient();
@@ -42,7 +41,6 @@ export async function POST(req: NextRequest) {
       You are the NeuroClass AI Assignment & Rubric Grading Agent.
       Assignment: ${assignmentDescription || 'General Assignment'}
       Rubric Parameters: ${JSON.stringify(rubric)}
-      Student: ${studentName || 'Student'}
 
       Output strictly JSON:
       {
@@ -64,7 +62,7 @@ export async function POST(req: NextRequest) {
 
     if (studentSubmission.startsWith('data:')) {
       const image = parseImageDataUrl(studentSubmission);
-      if (!image) return withCors(NextResponse.json({ error: 'Only bounded PNG, JPEG, or WebP image submissions are accepted.' }, { status: 400 }));
+      if (!image) return legacyAiReply(req, { error: 'Only bounded PNG, JPEG, or WebP image submissions are accepted.' }, 400);
       parts.push({ inlineData: image });
     } else {
       promptText += `\n\n--- STUDENT SUBMISSION ---\n${studentSubmission}`;
@@ -85,14 +83,20 @@ export async function POST(req: NextRequest) {
     const cleaned = responseText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
     const result = JSON.parse(cleaned);
     if (!result || typeof result !== 'object' || !Array.isArray(result.criteriaScores)) throw new Error('Assignment evaluator returned an invalid rubric structure');
-    return withCors(NextResponse.json(result));
+    const validated = validateRubricScores(rubric, result.criteriaScores);
+    return legacyAiReply(req, {
+      ...validated, finalGrade: 'Review required',
+      overallJustification: boundedString(result.overallJustification, 3000),
+      plagiarismScore: null, plagiarismDetails: 'No independent plagiarism check was performed.',
+      improvementSuggestions: Array.isArray(result.improvementSuggestions)
+        ? result.improvementSuggestions.slice(0, 20).map((item: unknown) => boundedString(item, 500)).filter(Boolean) : [],
+    });
 
   } catch (err: any) {
-    console.error('Assignment Rubric Evaluation Error:', err);
-    return withCors(NextResponse.json({ error: 'Assignment grading failed.' }, { status: 500 }));
+    return legacyAiFailure(req, err, 'Assignment grading failed.');
   }
 }
 
-export async function OPTIONS() {
-  return handleOptions();
+export async function OPTIONS(req: NextRequest) {
+  return handleOptions(req);
 }

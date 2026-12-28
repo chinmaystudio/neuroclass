@@ -1,7 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { normalizePaperDraft, normalizePaperEvaluation } from '../../../../lib/paperValidation';
+import { requireTeacherAi, legacyAiReply, legacyAiFailure } from '../../../../lib/legacyAiGuard';
+import { readBoundedObject } from '../../../../lib/boundedRequest';
+import { NextRequest } from 'next/server';
 import { GoogleGenAI } from "@google/genai";
-import { withCors, handleOptions } from '../../../../lib/cors';
-import { boundedJsonSize, boundedString, parseImageDataUrl, requireAuth } from '../../../../lib/requireAuth';
+import { handleOptions } from '../../../../lib/cors';
+import { boundedString, parseImageDataUrl } from '../../../../lib/requireAuth';
 
 let aiClient: GoogleGenAI | null = null;
 
@@ -16,24 +19,19 @@ function getAIClient(): GoogleGenAI {
 
 export async function POST(req: NextRequest) {
   try {
-    const auth = await requireAuth(req);
+    const auth = await requireTeacherAi(req, 'evaluate-test-paper');
     if ('response' in auth) return auth.response;
-    const body = await req.json();
-    if (!boundedJsonSize(body, 8_000_000)) {
-      return withCors(NextResponse.json({ error: 'Evaluation payload is too large.' }, { status: 413 }));
-    }
+    const body = await readBoundedObject(req, 8_000_000);
     const studentAnswerSheet = boundedString(body.studentAnswerSheet, 7_000_000);
     const subject = boundedString(body.subject, 160, 'General');
-    const studentName = boundedString(body.studentName, 160, 'Student');
-    const rawPaper = body.analyzedQuestionPaper;
-    const analyzedQuestionPaper = rawPaper && typeof rawPaper === 'object' ? {
-      title: boundedString(rawPaper.title, 240),
-      subject: boundedString(rawPaper.subject, 160),
-      totalMarks: Math.max(0, Math.min(100000, Number(rawPaper.totalMarks) || 0)),
-      questions: Array.isArray(rawPaper.questions) ? rawPaper.questions.slice(0, 200).map((question: any) => ({ questionNumber: boundedString(question?.questionNumber || question?.number, 40), questionText: boundedString(question?.questionText || question?.text, 2000), maxMarks: Math.max(0, Math.min(1000, Number(question?.maxMarks || question?.marks) || 0)), expectedAnswerSummary: boundedString(question?.expectedAnswerSummary || question?.expectedAnswer, 2500) })) : [],
-    } : null;
-    if (!studentAnswerSheet || !analyzedQuestionPaper || !analyzedQuestionPaper.questions.length) {
-      return withCors(NextResponse.json({ error: "Missing student answer sheet or reference question paper." }, { status: 400 }));
+    let analyzedQuestionPaper;
+    try {
+      analyzedQuestionPaper = normalizePaperDraft(body.analyzedQuestionPaper, subject);
+    } catch {
+      return legacyAiReply(req, { error: 'A valid reference question paper is required.' }, 400);
+    }
+    if (!studentAnswerSheet) {
+      return legacyAiReply(req, { error: 'Missing student answer sheet.' }, 400);
     }
 
     const ai = getAIClient();
@@ -43,7 +41,6 @@ export async function POST(req: NextRequest) {
       You are the Master AI Evaluator for NeuroClass.
       Grade the student's submission against the reference Question Paper.
       Reference Question Paper: ${JSON.stringify(analyzedQuestionPaper)}
-      Student Name: ${studentName || 'Student'}
       Subject: ${subject || 'General'}
 
       Output strictly JSON:
@@ -70,7 +67,7 @@ export async function POST(req: NextRequest) {
 
     if (studentAnswerSheet.startsWith('data:')) {
       const image = parseImageDataUrl(studentAnswerSheet);
-      if (!image) return withCors(NextResponse.json({ error: 'Only bounded PNG, JPEG, or WebP answer-sheet images are accepted.' }, { status: 400 }));
+      if (!image) return legacyAiReply(req, { error: 'Only bounded PNG, JPEG, or WebP answer-sheet images are accepted.' }, 400);
       parts.push({ inlineData: image });
     } else {
       promptText += `\n\n--- STUDENT ANSWER SHEET ---\n${studentAnswerSheet}`;
@@ -91,14 +88,13 @@ export async function POST(req: NextRequest) {
     const cleaned = responseText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
     const result = JSON.parse(cleaned);
     if (!result || typeof result !== 'object' || !Array.isArray(result.questionEvaluations)) throw new Error('Evaluation engine returned an invalid grading structure');
-    return withCors(NextResponse.json(result));
+    return legacyAiReply(req, normalizePaperEvaluation(analyzedQuestionPaper.questions, result));
 
   } catch (err: any) {
-    console.error('Test Paper Evaluation Error:', err);
-    return withCors(NextResponse.json({ error: 'Evaluation engine failed.' }, { status: 500 }));
+    return legacyAiFailure(req, err, 'Evaluation engine failed.');
   }
 }
 
-export async function OPTIONS() {
-  return handleOptions();
+export async function OPTIONS(req: NextRequest) {
+  return handleOptions(req);
 }

@@ -94,7 +94,9 @@ export const AssignmentEvaluator: React.FC = () => {
 
       const result = await response.json();
 
-      const calculatedMarksObtained = result.criteriaScores?.reduce((sum: number, item: any) => sum + (item.scoreObtained ?? 0), 0) ?? 80;
+      if (!Array.isArray(result.criteriaScores) || result.criteriaScores.length !== rubricStructure.length) throw new Error('Incomplete rubric suggestion. Review manually.');
+      const calculatedMarksObtained = result.criteriaScores.reduce((sum: number, item: any) => sum + Number(item.scoreObtained), 0);
+      if (!Number.isFinite(calculatedMarksObtained)) throw new Error('Invalid rubric suggestion. Review manually.');
       const calculatedTotalPossible = rubricStructure.reduce((sum, item) => sum + item.maxMarks, 0);
       const calculatedPercentage = Math.round((calculatedMarksObtained / calculatedTotalPossible) * 100);
 
@@ -107,12 +109,12 @@ export const AssignmentEvaluator: React.FC = () => {
         marksObtained: calculatedMarksObtained,
         totalMarks: calculatedTotalPossible,
         percentage: calculatedPercentage,
-        grade: result.finalGrade ?? 'A',
+        grade: 'Review required',
         feedback: result.overallJustification ?? result.feedbackComments ?? '',
-        criteriaScores: result.criteriaScores || rubricStructure.map(c => ({ name: c.name, maxMarks: c.maxMarks, scoreObtained: Math.round(c.maxMarks * 0.8), justification: 'Solid presentation.' })),
-        plagiarismScore: result.plagiarismScore ?? 0,
-        plagiarismDetails: result.plagiarismDetails ?? 'Clean genuine student submission.',
-        improvementSuggestions: result.improvementSuggestions || ['Clarify background citations', 'Integrate consistent structural paragraphs']
+        criteriaScores: result.criteriaScores,
+        plagiarismScore: undefined,
+        plagiarismDetails: 'No independent plagiarism check was performed.',
+        improvementSuggestions: result.improvementSuggestions || []
       });
 
       setEvalList(prev => [savedRecord, ...prev]);
@@ -177,7 +179,7 @@ export const AssignmentEvaluator: React.FC = () => {
                 <div className="p-5 rounded-card bg-danger-bg border border-danger/30 text-center flex flex-col justify-center">
                   <span className="text-meta font-semibold text-danger-ink">Plagiarism Confidence</span>
                   <p className="text-2xl font-semibold mt-1 text-danger-ink flex items-center justify-center gap-1">
-                    <ShieldAlert size={16} /> {selectedEval.plagiarismScore}%
+                    <ShieldAlert size={16} /> Not checked
                   </p>
                 </div>
               </div>

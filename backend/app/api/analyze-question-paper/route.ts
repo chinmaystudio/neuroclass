@@ -1,7 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { normalizePaperDraft } from '../../../lib/paperValidation';
+import { requireTeacherAi, legacyAiReply, legacyAiFailure } from '../../../lib/legacyAiGuard';
+import { readBoundedObject } from '../../../lib/boundedRequest';
+import { NextRequest } from 'next/server';
 import { GoogleGenAI } from "@google/genai";
-import { withCors, handleOptions } from '../../../lib/cors';
-import { boundedJsonSize, boundedString, parseImageDataUrl, requireAuth } from '../../../lib/requireAuth';
+import { handleOptions } from '../../../lib/cors';
+import { boundedString, parseImageDataUrl } from '../../../lib/requireAuth';
 
 let aiClient: GoogleGenAI | null = null;
 
@@ -19,15 +22,14 @@ function getAIClient(): GoogleGenAI {
 
 export async function POST(req: NextRequest) {
   try {
-    const auth = await requireAuth(req);
+    const auth = await requireTeacherAi(req, 'question-paper');
     if ('response' in auth) return auth.response;
-    const body = await req.json();
-    if (!boundedJsonSize(body, 8_000_000)) return withCors(NextResponse.json({ error: 'Question-paper payload is too large.' }, { status: 413 }));
+    const body = await readBoundedObject(req, 8_000_000);
     const questionPaper = boundedString(body.questionPaper, 7_000_000);
     const subject = boundedString(body.subject, 160, 'General');
     
     if (!questionPaper) {
-      return withCors(NextResponse.json({ error: "Missing question paper content." }, { status: 400 }));
+      return legacyAiReply(req, { error: "Missing question paper content." }, 400);
     }
 
     const ai = getAIClient();
@@ -58,7 +60,7 @@ export async function POST(req: NextRequest) {
 
     if (questionPaper.startsWith('data:')) {
       const image = parseImageDataUrl(questionPaper);
-      if (!image) return withCors(NextResponse.json({ error: 'Only bounded PNG, JPEG, or WebP question-paper images are accepted.' }, { status: 400 }));
+      if (!image) return legacyAiReply(req, { error: 'Only bounded PNG, JPEG, or WebP question-paper images are accepted.' }, 400);
       parts.push({ inlineData: image });
     } else {
       promptText += `\n\n--- QUESTION PAPER CONTENT ---\n${questionPaper}`;
@@ -78,14 +80,13 @@ export async function POST(req: NextRequest) {
     const responseText = response.text || "{}";
     const cleaned = responseText.trim().replace(/^```json/, '').replace(/```$/, '');
     
-    return withCors(NextResponse.json(JSON.parse(cleaned)));
+    return legacyAiReply(req, normalizePaperDraft(JSON.parse(cleaned), subject));
 
   } catch (err: any) {
-    console.error('AI Question Paper Parsing Error:', err);
-    return withCors(NextResponse.json({ error: 'Failed to analyze question paper.' }, { status: 500 }));
+    return legacyAiFailure(req, err, 'Failed to analyze question paper.');
   }
 }
 
-export async function OPTIONS() {
-  return handleOptions();
+export async function OPTIONS(req: NextRequest) {
+  return handleOptions(req);
 }

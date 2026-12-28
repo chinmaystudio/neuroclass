@@ -7,7 +7,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PgSupabase } from './pgSupabase';
 import { __setDbForTests } from '../../modules/core/http';
-import { __clearTokenCacheForTests } from '../../modules/tokens/service';
 import { dispatch } from '../../modules/router';
 import { handleMcp } from '../../modules/mcp/server';
 import { __setMailProviderForTests, type MailProvider } from '../../modules/notifications/mailer';
@@ -44,7 +43,6 @@ suite('NeuroClass MCP server', () => {
     pg = new PgSupabase(URL_!);
     __setDbForTests(pg as any);
     __setMailProviderForTests(silentMail);
-    __clearTokenCacheForTests();
     pg.users.set(TEACHER.supabaseToken, { id: TEACHER.id, email: TEACHER.email });
     pg.users.set(OTHER.supabaseToken, { id: OTHER.id, email: OTHER.email });
     pg.users.set(STUDENT.supabaseToken, { id: STUDENT.id, email: STUDENT.email });
@@ -206,10 +204,9 @@ suite('NeuroClass MCP server', () => {
     expect(parsed.error.code).toBe(-32700);
   });
 
-  it('revoking a token blocks all further MCP calls (within a cache window)', async () => {
+  it('revoking a token blocks all further MCP calls immediately', async () => {
     const d = await api('DELETE', `me/tokens/${teacherTokenId}`, TEACHER.supabaseToken);
     expect(d.status).toBe(200);
-    __clearTokenCacheForTests();
     const r = await mcp(teacherToken, { jsonrpc: '2.0', id: 1, method: 'ping' });
     expect(r.status).toBe(401);
     // A revoked token id can't be revoked again or listed.
