@@ -25,6 +25,8 @@ const publicGraph = html => JSON.parse(html.match(/<script id="neuroclass-public
 const checkPage = (html,u) => {
   assert.equal(canon(html),u.href, 'canonical mismatch for '+u);
   assert.equal([...html.matchAll(/<h1(?:\s|>)/gi)].length,1, 'expected one server-rendered h1 at '+u);
+  assert.equal([...html.matchAll(/<main(?:\s|>)/gi)].length,1,'expected one server-rendered main at '+u);
+  assert(/<main[^>]*id="main-content"/i.test(html) && /href="#main-content"/i.test(html),'skip navigation missing at '+u);
   assert(!/<meta name="robots"[^>]*noindex/i.test(html),'public noindex: '+u);
   assert(html.includes('name="description"') && /<title>[^<]+<\/title>/.test(html),'missing head: '+u);
   assert(/<a[^>]+href="\/[^"]*"/.test(html),'missing crawlable internal links at '+u);

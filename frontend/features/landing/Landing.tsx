@@ -26,6 +26,7 @@ export const Landing: React.FC<{ onSignIn: () => void; onSignUp: () => void }> =
   usePageMeta({ title: PUBLIC_ROUTES[0].title, description: PUBLIC_ROUTES[0].description, path: '/' });
   return (
   <div data-ui="landing" className="bg-canvas text-ink">
+    <main id="main-content" tabIndex={-1} className="outline-none">
     {/* Hero */}
     <section className="mx-auto grid max-w-6xl items-center gap-10 px-4 pb-16 pt-28 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:px-8 lg:pb-24 lg:pt-36">
       <div>
@@ -76,7 +77,7 @@ export const Landing: React.FC<{ onSignIn: () => void; onSignUp: () => void }> =
     </section>
 
     {/* Features */}
-    <section id="features" aria-labelledby="features-heading" className="border-t border-line bg-surface">
+    <section id="features" aria-labelledby="features-heading" className="scroll-mt-16 border-t border-line bg-surface">
       <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
         <h2 id="features-heading" className="text-[1.75rem] font-semibold leading-9 text-ink">Everything a class needs</h2>
         <p className="mt-2 max-w-2xl text-body text-ink-2">The classroom tools work together; AI and remote execution capabilities depend on configuration and availability.</p>
@@ -158,6 +159,7 @@ export const Landing: React.FC<{ onSignIn: () => void; onSignUp: () => void }> =
       </ClassroomBanner>
     </section>
 
+    </main>
     <SiteFooter />
   </div>
 );

@@ -309,7 +309,7 @@ export const IntegrationsPage: React.FC = () => {
         description="Name the client so you’ll recognise it later (for example: “My laptop — Claude Desktop”)."
         footer={<><Button variant="text" onClick={() => setCreating(false)}>Cancel</Button><Button onClick={() => void create()} disabled={!newName.trim()}>Create token</Button></>}
       >
-        <Field label="Name" required><Input value={newName} autoFocus onChange={(e) => setNewName(e.target.value)} maxLength={80} onKeyDown={(e) => { if (e.key === 'Enter' && newName.trim()) void create(); }} /></Field>
+        <Field label="Name" required><Input value={newName} data-autofocus onChange={(e) => setNewName(e.target.value)} maxLength={80} onKeyDown={(e) => { if (e.key === 'Enter' && newName.trim()) void create(); }} /></Field>
       </Modal>
 
       <Modal

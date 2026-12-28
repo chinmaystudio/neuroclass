@@ -43,6 +43,10 @@ jobs:
         env:
           NC_PLAYWRIGHT_CHANNEL: chromium
         run: node scripts/test-public-discovery-browser.mjs
+      - name: Public accessibility and shared dialog browser tests
+        env:
+          NC_PLAYWRIGHT_CHANNEL: chromium
+        run: node scripts/test-public-ux-browser.mjs
       - name: Production build
         run: npm run build
       - name: Verify public discovery content and structured data

@@ -41,6 +41,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSelectR
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const focusInput = React.useRef<HTMLInputElement>(null);
+  React.useEffect(() => {
+    if (isOpen && step === 2) focusInput.current?.focus();
+  }, [isOpen, authMode, step]);
 
   const handleRoleSelect = (selectedRole: 'teacher' | 'student') => {
     setRole(selectedRole);
@@ -147,11 +151,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSelectR
           {googleButton}
           {isSignup && (
             <>
-              <Field label="Full name" required><Input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required autoFocus /></Field>
+              <Field label="Full name" required><Input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required ref={focusInput} data-autofocus /></Field>
               <Field label="Mobile number" optional><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="tel" inputMode="tel" /></Field>
             </>
           )}
-          <Field label="Email" required><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required autoFocus={!isSignup} /></Field>
+          <Field label="Email" required><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required ref={!isSignup ? focusInput : undefined} data-autofocus={!isSignup || undefined} /></Field>
           <Field label="Password" required hint={isSignup ? 'At least 6 characters.' : undefined}>
             <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={isSignup ? 'new-password' : 'current-password'} required minLength={6} />
           </Field>

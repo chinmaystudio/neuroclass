@@ -12,6 +12,7 @@ import { HelpIndexPage, GuidePage } from '../frontend/features/public/HelpPages'
 export function renderPublicPage(url: string) {
   return renderToStaticMarkup(
     <StaticRouter location={url}>
+      <a href="#main-content" className="focus-ring sr-only z-[400] rounded-button bg-primary px-4 py-2 text-on-primary focus:not-sr-only focus:fixed focus:left-4 focus:top-4">Skip to content</a>
       <header className="border-b border-line bg-surface px-6 py-3">
         <nav aria-label="Main navigation" className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2">
           <Link to="/">NeuroClass</Link><Link to="/help">Help and guides</Link><Link to="/download">Mobile app</Link><Link to="/about">About</Link>

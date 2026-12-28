@@ -15,13 +15,17 @@ const getInitialTheme = (): Theme => {
 
   // Migrate users who previously received dark as the default. After this
   // one-time migration, the theme toggle can persist an explicit dark choice.
-  if (localStorage.getItem('theme-default-version') !== LIGHT_DEFAULT_VERSION) {
-    localStorage.setItem('theme-default-version', LIGHT_DEFAULT_VERSION);
-    localStorage.setItem('theme', 'light');
+  try {
+    if (localStorage.getItem('theme-default-version') !== LIGHT_DEFAULT_VERSION) {
+      localStorage.setItem('theme-default-version', LIGHT_DEFAULT_VERSION);
+      localStorage.setItem('theme', 'light');
+      return 'light';
+    }
+    return localStorage.getItem('theme') === 'dark' ? 'dark' : 'light';
+  } catch {
+    // Preferences are optional. Blocked or full storage must not blank the app.
     return 'light';
   }
-
-  return localStorage.getItem('theme') === 'dark' ? 'dark' : 'light';
 };
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -29,7 +33,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
-    localStorage.setItem('theme', theme);
+    try { localStorage.setItem('theme', theme); } catch { /* Keep the in-memory choice. */ }
   }, [theme]);
 
   const toggleTheme = () => {

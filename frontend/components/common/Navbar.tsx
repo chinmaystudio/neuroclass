@@ -45,6 +45,7 @@ const Navbar: React.FC<NavbarProps> = ({ onLogin }) => {
 
   return (
     <header data-ui="public-header" className="fixed inset-x-0 top-0 z-50 border-b border-line bg-surface">
+      {!/^\/(auth|attendance)(?:\/|$)/.test(location.pathname) && <a href="#main-content" className="focus-ring sr-only z-[400] rounded-button bg-primary px-4 py-2 text-on-primary focus:not-sr-only focus:fixed focus:left-4 focus:top-4">Skip to content</a>}
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-4 px-4 sm:px-6 lg:px-8">
         <Link to="/" aria-label="NeuroClass home" className="focus-ring rounded-control"><BrandMark /></Link>
         {(
@@ -63,8 +64,8 @@ const Navbar: React.FC<NavbarProps> = ({ onLogin }) => {
           <IconButton label="Open menu" icon={<IconMenu size={22} />} onClick={() => setOpen(true)} />
         </div>
       </div>
-      <NavDrawer open={open} onClose={() => setOpen(false)} label="Menu">
-        <div className="flex h-full flex-col gap-1 p-3" onClickCapture={(e) => { if ((e.target as HTMLElement).closest('a,button')) setOpen(false); }}>
+      <NavDrawer open={open} onClose={() => setOpen(false)} label="Menu" hideAt="md">
+        <div className="flex h-full flex-col gap-1 p-3" onClick={(e) => { if ((e.target as HTMLElement).closest('a,button')) setOpen(false); }}>
           {links.map((l) => l.href.startsWith('/') && !l.href.includes('#') ? (
             <Link key={l.href} to={l.href} className="focus-ring flex h-11 items-center rounded-button px-3 text-body text-ink hover:bg-surface-2">{l.name}</Link>
           ) : (

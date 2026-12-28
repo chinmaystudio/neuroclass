@@ -30,7 +30,7 @@ export const SiteFooter: React.FC = () => (
 /** Frame for public content pages: header space, readable column, footer. */
 export const PublicPage: React.FC<{ title: string; intro?: React.ReactNode; crumbs?: Crumb[]; meta?: React.ReactNode; children: React.ReactNode; wide?: boolean }> = ({ title, intro, crumbs, meta, children, wide }) => (
   <div data-ui="public-page" className="flex min-h-screen flex-col bg-canvas text-ink">
-    <main id="main-content" className={`mx-auto w-full flex-1 px-4 pb-16 pt-24 sm:px-6 lg:px-8 ${wide ? 'max-w-6xl' : 'max-w-3xl'}`}>
+    <main id="main-content" tabIndex={-1} className={`mx-auto w-full flex-1 outline-none px-4 pb-16 pt-24 sm:px-6 lg:px-8 ${wide ? 'max-w-6xl' : 'max-w-3xl'}`}>
       {crumbs && <Breadcrumbs className="mb-4" items={crumbs} />}
       <h1 className="text-[2rem] font-semibold leading-10 tracking-tight text-ink">{title}</h1>
       {meta && <p className="mt-2 text-support text-ink-2">{meta}</p>}

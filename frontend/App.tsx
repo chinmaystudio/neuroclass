@@ -76,7 +76,7 @@ const AppContent = () => {
       <Navbar onLogin={openAuth} />
       <RoleChooser />
 
-      <main className="relative z-10">
+      <div className="relative z-10">
         <Suspense fallback={<PageFallback />}>
         <Routes>
           <Route path="/" element={<Home onLaunchAuth={openAuth} />} />
@@ -121,7 +121,7 @@ const AppContent = () => {
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
         </Suspense>
-      </main>
+      </div>
 
       <AnimatePresence>
         {showAIModule && (

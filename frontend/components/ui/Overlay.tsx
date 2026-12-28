@@ -3,47 +3,7 @@ import { createPortal } from 'react-dom';
 import { cn } from '../../lib/utils';
 import { Button, IconButton, type ButtonVariant } from './Button';
 import { IconAlert, IconCheckCircle, IconClose, IconInfo } from './icons';
-
-/* -------------------------------------------------------------------------- */
-/* Focus management helpers                                                   */
-/* -------------------------------------------------------------------------- */
-
-const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
-
-function useFocusTrap(ref: React.RefObject<HTMLElement | null>, active: boolean, initialFocus?: React.RefObject<HTMLElement | null>) {
-  React.useEffect(() => {
-    if (!active) return;
-    const previous = document.activeElement as HTMLElement | null;
-    const node = ref.current;
-    const first = initialFocus?.current ?? node?.querySelector<HTMLElement>('[data-autofocus]') ?? node?.querySelector<HTMLElement>(FOCUSABLE) ?? node;
-    first?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab' || !node) return;
-      const items = Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null || el === document.activeElement);
-      if (!items.length) { e.preventDefault(); return; }
-      const [head, tail] = [items[0], items[items.length - 1]];
-      if (e.shiftKey && document.activeElement === head) { e.preventDefault(); tail.focus(); }
-      else if (!e.shiftKey && document.activeElement === tail) { e.preventDefault(); head.focus(); }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('keydown', onKey); previous?.focus?.(); };
-  }, [active, ref, initialFocus]);
-}
-
-let scrollLocks = 0;
-function useScrollLock(active: boolean) {
-  React.useEffect(() => {
-    if (!active) return;
-    scrollLocks += 1;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { scrollLocks -= 1; if (scrollLocks === 0) document.body.style.overflow = prev; };
-  }, [active]);
-}
-
-/* -------------------------------------------------------------------------- */
-/* Modal                                                                      */
-/* -------------------------------------------------------------------------- */
+import { useDialogInteraction } from './dialogInteraction';
 
 export type ModalProps = {
   open: boolean;
@@ -65,14 +25,7 @@ export const Modal: React.FC<ModalProps> = ({ open, onClose, title, description,
   const panel = React.useRef<HTMLDivElement>(null);
   const titleId = React.useId();
   const descId = React.useId();
-  useFocusTrap(panel, open, initialFocus);
-  useScrollLock(open);
-  React.useEffect(() => {
-    if (!open || !dismissible) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [open, dismissible, onClose]);
+  useDialogInteraction(panel, open, dismissible ? onClose : undefined, initialFocus);
   if (!open) return null;
   return createPortal(
     <div data-ui="modal" className="fixed inset-0 z-[200] flex items-end justify-center bg-overlay p-0 sm:items-center sm:p-6" onMouseDown={(e) => { if (dismissible && e.target === e.currentTarget) onClose(); }}>

@@ -5,6 +5,7 @@ import { Avatar } from './Avatar';
 import { IconButton } from './Button';
 import { SearchInput } from './Form';
 import { Dropdown, type MenuItem } from './Overlay';
+import { useDialogInteraction } from './dialogInteraction';
 import { IconBell, IconChevronRight, IconClose, IconMenu } from './icons';
 
 /* -------------------------------------------------------------------------- */
@@ -127,23 +128,22 @@ export const TopBar: React.FC<TopBarProps> = ({ user, menuItems, onOpenNav, sear
 /* Mobile drawer                                                              */
 /* -------------------------------------------------------------------------- */
 
-export const NavDrawer: React.FC<{ open: boolean; onClose: () => void; children: React.ReactNode; label?: string }> = ({ open, onClose, children, label = 'Navigation' }) => {
+export const NavDrawer: React.FC<{ open: boolean; onClose: () => void; children: React.ReactNode; label?: string; hideAt?: 'md' | 'lg' }> = ({ open, onClose, children, label = 'Navigation', hideAt = 'lg' }) => {
   const panel = React.useRef<HTMLDivElement>(null);
+  useDialogInteraction(panel, open, onClose);
   React.useEffect(() => {
     if (!open) return;
-    const previous = document.activeElement as HTMLElement | null;
-    panel.current?.querySelector<HTMLElement>('button,a[href]')?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    document.addEventListener('keydown', onKey);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prevOverflow; previous?.focus?.(); };
-  }, [open, onClose]);
+    const query = window.matchMedia(hideAt === 'md' ? '(min-width: 48rem)' : '(min-width: 64rem)');
+    const closeIfWide = () => { if (query.matches) onClose(); };
+    closeIfWide();
+    query.addEventListener('change', closeIfWide);
+    return () => query.removeEventListener('change', closeIfWide);
+  }, [open, onClose, hideAt]);
   if (!open) return null;
   return createPortal(
-    <div data-ui="drawer" className="fixed inset-0 z-[190] lg:hidden" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div data-ui="drawer" className={cn('fixed inset-0 z-[190]', hideAt === 'md' ? 'md:hidden' : 'lg:hidden')} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div aria-hidden className="absolute inset-0 bg-overlay" onClick={onClose} />
-      <div ref={panel} role="dialog" aria-modal="true" aria-label={label} className="absolute inset-y-0 left-0 flex w-[280px] max-w-[85vw] flex-col bg-surface shadow-dialog">
+      <div ref={panel} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} className="absolute inset-y-0 left-0 flex w-[280px] max-w-[85vw] flex-col bg-surface shadow-dialog">
         <div className="flex h-16 items-center justify-between border-b border-line-2 px-4">
           <BrandMark />
           <IconButton label="Close navigation" icon={<IconClose size={20} />} onClick={onClose} />
@@ -212,7 +212,7 @@ export const AppShell: React.FC<{ topBar: (openNav: () => void) => React.ReactNo
         <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 outline-none">{children}</main>
       </div>
       <NavDrawer open={navOpen} onClose={() => setNavOpen(false)}>
-        <div onClickCapture={(e) => { if ((e.target as HTMLElement).closest('[data-ui="nav-item"]')) setNavOpen(false); }} className="h-full">{sidebar}</div>
+        <div onClick={(e) => { if ((e.target as HTMLElement).closest('[data-ui="nav-item"]')) setNavOpen(false); }} className="h-full">{sidebar}</div>
       </NavDrawer>
     </div>
   );

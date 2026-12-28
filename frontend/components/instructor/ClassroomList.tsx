@@ -146,7 +146,7 @@ export const ClassroomList: React.FC<{ onSelect: (id: string) => void; embedded?
     >
       <form onSubmit={(e) => { e.preventDefault(); void handleCreateClass(); }}>
         <Field label="Classroom name" required error={error ?? undefined} hint="For example, Computer Engineering A4.">
-          <Input autoFocus value={newClassName} onChange={(e) => setNewClassName(e.target.value)} maxLength={120} />
+          <Input data-autofocus value={newClassName} onChange={(e) => setNewClassName(e.target.value)} maxLength={120} />
         </Field>
       </form>
     </Modal>
