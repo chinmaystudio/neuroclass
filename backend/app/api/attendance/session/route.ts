@@ -1,5 +1,5 @@
 import { closeAttendanceSession, createAttendanceSession } from '../../../../services/attendanceApi';
-import { handleOptions } from '../../../../lib/cors';
+import { handleOptions, withCors } from '../../../../lib/cors';
 
 export const runtime = 'nodejs';
 
@@ -8,9 +8,9 @@ export async function OPTIONS(request: Request): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  return createAttendanceSession(request);
+  return withCors(await createAttendanceSession(request), request.headers.get('origin'));
 }
 
 export async function PATCH(request: Request): Promise<Response> {
-  return closeAttendanceSession(request);
+  return withCors(await closeAttendanceSession(request), request.headers.get('origin'));
 }

@@ -241,17 +241,20 @@ export async function testResults(testId: string, user: AuthedUser) {
   const byId = new Map((roster.data ?? []).map((s: any) => [s.id, s]));
   const { data: enrolled } = await db().from('students').select('id', { count: 'exact', head: false }).eq('classroom_id', test.classroom_id);
 
-  const finished = rows.filter((a: any) => FINISHED_ATTEMPT.includes(a.status) && a.percentage !== null);
-  const percentages = finished.map((a: any) => Number(a.percentage)).sort((a, b) => a - b);
-  const median = percentages.length ? (percentages.length % 2 ? percentages[(percentages.length - 1) / 2] : (percentages[percentages.length / 2 - 1] + percentages[percentages.length / 2]) / 2) : 0;
+  const finished = rows.filter((a: any) => FINISHED_ATTEMPT.includes(a.status));
+  // Pending/manual grading scores are provisional, not failed attempts.
+  const graded = finished.filter((a: any) => a.status === 'evaluated' && a.percentage !== null);
+  const percentages = graded.map((a: any) => Number(a.percentage)).sort((a, b) => a - b);
+  const median = percentages.length ? (percentages.length % 2 ? percentages[(percentages.length - 1) / 2] : (percentages[percentages.length / 2 - 1] + percentages[percentages.length / 2]) / 2) : null;
   const passMark = test.passing_marks !== null && Number(test.total_marks) > 0 ? (Number(test.passing_marks) / Number(test.total_marks)) * 100 : null;
 
-  const answerRows = finished.length ? await db().from('attempt_answers').select('question_id,awarded_marks,auto_score,manual_score,response').in('attempt_id', finished.map((a: any) => a.id)) : { data: [] as any[] };
+  const answerRows = graded.length ? await db().from('attempt_answers').select('question_id,awarded_marks,response,needs_manual_review').in('attempt_id', graded.map((a: any) => a.id)) : { data: [] as any[], error: null };
+  if (answerRows.error) dbFail('results answers', answerRows.error);
   const perQuestion = questions.map((q) => {
-    const answers = (answerRows.data ?? []).filter((a: any) => a.question_id === q.id);
+    const answers = (answerRows.data ?? []).filter((a: any) => a.question_id === q.id && a.awarded_marks != null && !a.needs_manual_review);
     const answered = answers.filter((a: any) => a.response !== null);
-    const avg = answers.length ? answers.reduce((s: number, a: any) => s + Number(a.awarded_marks ?? 0), 0) / answers.length : 0;
-    return { questionId: q.id, position: q.position, prompt: q.prompt.slice(0, 160), type: q.type, marks: Number(q.marks), answeredCount: answered.length, averageMarks: Math.round(avg * 100) / 100, averagePercent: Number(q.marks) ? Math.round((avg / Number(q.marks)) * 1000) / 10 : 0 };
+    const avg = answers.length ? answers.reduce((s: number, a: any) => s + Number(a.awarded_marks ?? 0), 0) / answers.length : null;
+    return { questionId: q.id, position: q.position, prompt: q.prompt.slice(0, 160), type: q.type, marks: Number(q.marks), answeredCount: answered.length, gradedCount: answers.length, averageMarks: avg === null ? null : Math.round(avg * 100) / 100, averagePercent: avg === null ? null : Number(q.marks) ? Math.round((avg / Number(q.marks)) * 1000) / 10 : 0 };
   });
 
   return {
@@ -260,11 +263,12 @@ export async function testResults(testId: string, user: AuthedUser) {
       enrolled: enrolled?.length ?? 0,
       started: rows.length,
       submitted: finished.length,
+      gradedCount: graded.length,
       inProgress: rows.filter((a: any) => ACTIVE_ATTEMPT.includes(a.status)).length,
       pendingManualReview: rows.filter((a: any) => a.status === 'submitted' || a.status === 'auto_submitted').length,
-      average: percentages.length ? Math.round((percentages.reduce((s, p) => s + p, 0) / percentages.length) * 10) / 10 : 0,
-      median: Math.round(median * 10) / 10,
-      highest: percentages.length ? percentages[percentages.length - 1] : 0,
+      average: percentages.length ? Math.round((percentages.reduce((s, p) => s + p, 0) / percentages.length) * 10) / 10 : null,
+      median: median === null ? null : Math.round(median * 10) / 10,
+      highest: percentages.length ? percentages[percentages.length - 1] : null,
       passRate: passMark === null || !percentages.length ? null : Math.round((percentages.filter((p) => p >= passMark).length / percentages.length) * 1000) / 10,
     },
     attempts: rows.map((a: any) => ({
@@ -329,9 +333,12 @@ export async function gradeAttempt(attemptId: string, user: AuthedUser, raw: unk
     const q = byId.get(g.questionId);
     if (!q) throw badRequest('A grade refers to a question that is not part of this test.');
     if (g.manualScore !== null && (g.manualScore > Number(q.marks) || g.manualScore < -Number(q.negative_marks ?? 0))) throw badRequest(`Marks for question ${q.position + 1} must be between ${-Number(q.negative_marks ?? 0)} and ${q.marks}.`);
-    const { data: existing } = await db().from('attempt_answers').select('id,auto_score').eq('attempt_id', attemptId).eq('question_id', g.questionId).maybeSingle();
-    const awarded = g.manualScore ?? Number(existing?.auto_score ?? 0);
-    const row = { manual_score: g.manualScore, awarded_marks: awarded, needs_manual_review: false, feedback: g.feedback ?? null };
+    const { data: existing, error: existingError } = await db().from('attempt_answers').select('id,auto_score,evaluation').eq('attempt_id', attemptId).eq('question_id', g.questionId).maybeSingle();
+    if (existingError) dbFail('load existing grade', existingError);
+    const needsCodingReview = q.type === 'coding' && g.manualScore === null &&
+      (existing?.auto_score == null || ['runner_error', 'runner_unavailable'].includes(existing.evaluation?.status));
+    const awarded = needsCodingReview ? null : g.manualScore ?? Number(existing?.auto_score ?? 0);
+    const row = { manual_score: g.manualScore, awarded_marks: awarded, needs_manual_review: needsCodingReview, feedback: g.feedback ?? null };
     const result = existing
       ? await db().from('attempt_answers').update(row).eq('id', existing.id)
       : await db().from('attempt_answers').insert({ attempt_id: attemptId, question_id: g.questionId, response: null, ...row });
@@ -342,13 +349,20 @@ export async function gradeAttempt(attemptId: string, user: AuthedUser, raw: unk
 
 export async function recomputeAttempt(attemptId: string, test: TestRow, user: AuthedUser | null, finalize: boolean) {
   const questions = await loadQuestions(test.id);
-  const { data: answers } = await db().from('attempt_answers').select('question_id,awarded_marks,needs_manual_review').eq('attempt_id', attemptId);
+  const { data: answers, error: answerError } = await db().from('attempt_answers').select('question_id,awarded_marks,needs_manual_review').eq('attempt_id', attemptId);
+  if (answerError) dbFail('load grades', answerError);
   const byQ = new Map((answers ?? []).map((a: any) => [a.question_id, a]));
-  const summary = summarizeAttempt(questions.map((q) => ({ awarded: Number(byQ.get(q.id)?.awarded_marks ?? 0), max: Number(q.marks), needsManual: Boolean(byQ.get(q.id)?.needs_manual_review) })), Number(test.total_marks) || questions.reduce((s, q) => s + Number(q.marks), 0));
+  const summary = summarizeAttempt(questions.map((q) => ({ awarded: Number(byQ.get(q.id)?.awarded_marks ?? 0), max: Number(q.marks), needsManual: byQ.get(q.id)?.awarded_marks == null || Boolean(byQ.get(q.id)?.needs_manual_review) })), Number(test.total_marks) || questions.reduce((s, q) => s + Number(q.marks), 0));
   const patch: Record<string, unknown> = { score: summary.score, max_score: summary.max, percentage: summary.percentage };
   if (finalize && !summary.pendingManual) Object.assign(patch, { status: 'evaluated', evaluated_at: new Date().toISOString(), evaluated_by: user?.id ?? 'system' });
   const { error } = await db().from('attempts').update(patch).eq('id', attemptId);
   if (error) dbFail('recompute attempt', error);
+  if (finalize && summary.pendingManual) {
+    // A grade may be reopened when its previous automatic result was invalid.
+    // Retain the existing submitted/timeout status, but never release it as evaluated.
+    const { error: reopenError } = await db().from('attempts').update({ status: 'submitted', evaluated_at: null, evaluated_by: null }).eq('id', attemptId).eq('status', 'evaluated');
+    if (reopenError) dbFail('reopen pending attempt', reopenError);
+  }
   if (user) await audit({ actor: user.id, classroomId: test.classroom_id, entityType: 'attempt', entityId: attemptId, action: 'grade', details: { score: summary.score, pendingManual: summary.pendingManual } });
   return { ...summary, status: patch.status ?? 'submitted' };
 }

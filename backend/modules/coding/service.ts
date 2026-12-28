@@ -92,41 +92,100 @@ async function logJob(user: AuthedUser, ctx: RunContext, input: z.infer<typeof r
   if (error) console.error('[code] job log failed', error.message);
 }
 
-/** Evaluates all coding answers of a submitted attempt against every test case, hidden included. */
+/**
+ * Evaluates submitted code only in a trusted external runner. Manual scores
+ * (including zero) are authoritative and never replaced by a re-run.
+ */
 export async function evaluateAttemptCoding(attemptId: string, questions: QuestionRow[], _config: TestConfig) {
   const coding = questions.filter((q) => q.type === 'coding');
   if (!coding.length) return;
-  const { data: answers } = await db().from('attempt_answers').select('id,question_id,response').eq('attempt_id', attemptId).in('question_id', coding.map((q) => q.id));
+  const { data: answers, error: answersError } = await db().from('attempt_answers')
+    .select('id,question_id,response,manual_score,auto_score,awarded_marks,needs_manual_review,evaluation')
+    .eq('attempt_id', attemptId).in('question_id', coding.map((q) => q.id));
+  if (answersError) dbFail('load coding answers', answersError);
   const byQ = new Map((answers ?? []).map((a: any) => [a.question_id, a]));
   let provider: ReturnType<typeof getProvider> | null = null;
   try { provider = getProvider(); } catch { provider = null; }
+
+  // Guard the write as well as the initial read: a teacher may grade the
+  // question while the external runner is executing its test cases.
+  const updateAutomatic = async (answerId: string, row: Record<string, unknown>) => {
+    const { error } = await db().from('attempt_answers').update(row).eq('id', answerId).is('manual_score', null);
+    if (error) dbFail('save coding evaluation', error);
+  };
+
   for (const q of coding) {
     const answer = byQ.get(q.id);
+    if (answer?.manual_score != null) continue;
     const response = answer?.response as { language?: LanguageId; source?: string } | null;
+
+    const markUnavailable = async (status: 'runner_unavailable' | 'runner_error', message?: string) => {
+      // A temporary runner failure must not erase an existing successful
+      // trusted grade. Older zeroes from internal failures are not trusted.
+      const prior = answer?.evaluation;
+      const hadTrustedGrade = answer?.auto_score != null && answer.awarded_marks != null && !answer.needs_manual_review &&
+        ['evaluated', 'compile_error'].includes(prior?.status) &&
+        prior?.total > 0 && Array.isArray(prior?.results) && prior.results.length === prior.total &&
+        prior.results.every((r: any) => r.status !== 'internal_error');
+      if (hadTrustedGrade) return;
+      await updateAutomatic(answer.id, {
+        auto_score: null, awarded_marks: null, needs_manual_review: true,
+        evaluation: { status, ...(message ? { message } : {}), passed: 0, total: 0 },
+      });
+    };
+
     if (!response?.source?.trim()) {
       const row = { auto_score: 0, awarded_marks: 0, needs_manual_review: false, evaluation: { status: 'no_submission', passed: 0, total: 0 } };
-      if (answer) await db().from('attempt_answers').update(row).eq('id', answer.id); else await db().from('attempt_answers').insert({ attempt_id: attemptId, question_id: q.id, response: null, ...row });
+      if (answer) {
+        await updateAutomatic(answer.id, row);
+      } else {
+        const { error } = await db().from('attempt_answers').insert({ attempt_id: attemptId, question_id: q.id, response: null, ...row });
+        // A concurrently inserted manual grade wins; do not upsert it away.
+        if (error && error.code !== '23505') dbFail('save blank coding evaluation', error);
+      }
       continue;
     }
     if (!provider) {
-      await db().from('attempt_answers').update({ needs_manual_review: true, evaluation: { status: 'runner_unavailable', passed: 0, total: 0 } }).eq('id', answer.id);
+      await markUnavailable('runner_unavailable');
       continue;
     }
-    const { data: cases } = await db().from('coding_test_cases').select('id,input,expected_output,is_hidden,weight').eq('question_id', q.id).order('position');
-    try {
-      const { results, compileError } = await runTestCases(provider, response.language as LanguageId, response.source, (cases ?? []) as TestCaseRow[], { timeLimitMs: q.coding?.timeLimitMs ?? 3000, memoryLimitMb: q.coding?.memoryLimitMb ?? 256 });
-      const grade = gradeCoding(Number(q.marks), results);
-      await db().from('attempt_answers').update({
-        auto_score: grade.score, awarded_marks: grade.score, needs_manual_review: false,
-        // Teacher-only detail (hidden inputs) is stored server-side; students get pass counts only.
-        evaluation: { status: compileError ? 'compile_error' : 'evaluated', passed: results.filter((r) => r.passed).length, total: results.length, compileError, results, language: response.language, evaluatedAt: new Date().toISOString() },
-      }).eq('id', answer.id);
-    } catch (error) {
-      await db().from('attempt_answers').update({ needs_manual_review: true, evaluation: { status: 'runner_error', message: error instanceof Error ? error.message : 'runner error', passed: 0, total: 0 } }).eq('id', answer.id);
+    if (!response.language || !enabledLanguages().includes(response.language)) {
+      await markUnavailable('runner_unavailable', 'The submitted language is not enabled on the trusted runner.');
+      continue;
     }
+    const { data: cases, error: casesError } = await db().from('coding_test_cases')
+      .select('id,input,expected_output,is_hidden,weight').eq('question_id', q.id).order('position');
+    if (casesError || !cases?.length || cases.some((c) => !Number.isFinite(Number(c.weight)) || Number(c.weight) <= 0)) {
+      await markUnavailable('runner_error', 'The configured test cases could not be loaded or are invalid.');
+      continue;
+    }
+
+    let execution: Awaited<ReturnType<typeof runTestCases>>;
+    try {
+      execution = await runTestCases(provider, response.language, response.source, cases as TestCaseRow[], { timeLimitMs: q.coding?.timeLimitMs ?? 3000, memoryLimitMb: q.coding?.memoryLimitMb ?? 256 });
+    } catch {
+      await markUnavailable('runner_error', 'The trusted runner did not complete; retry or grade manually.');
+      continue;
+    }
+    const { results, compileError } = execution;
+    // Judge0 and other providers may report infrastructure failure in an
+    // otherwise successful HTTP response. Never score it as a wrong answer.
+    if (results.length !== cases.length || results.some((r) => !r || r.status === 'internal_error')) {
+      await markUnavailable('runner_error', 'The trusted runner reported an incomplete or internal error.');
+      continue;
+    }
+    const grade = gradeCoding(Number(q.marks), results);
+    if (grade.needsManual) {
+      await markUnavailable('runner_error', 'The test-case weights do not define a valid grade.');
+      continue;
+    }
+    await updateAutomatic(answer.id, {
+      auto_score: grade.score, awarded_marks: grade.score, needs_manual_review: false,
+      // Teacher-only detail (hidden inputs) is stored server-side; students get pass counts only.
+      evaluation: { status: compileError !== null ? 'compile_error' : 'evaluated', passed: results.filter((r) => r.passed).length, total: results.length, compileError, results, language: response.language, evaluatedAt: new Date().toISOString() },
+    });
   }
 }
-
 /* --------------------------- Assignment workspaces --------------------------- */
 const workspaceSchema = z.object({ assignmentId: z.string().uuid(), language: z.enum(LANGUAGE_IDS), source: z.string().max(200_000) });
 

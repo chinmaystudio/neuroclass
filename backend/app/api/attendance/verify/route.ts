@@ -1,5 +1,5 @@
 import { verifyAttendance } from '../../../../services/attendanceApi';
-import { handleOptions } from '../../../../lib/cors';
+import { handleOptions, withCors } from '../../../../lib/cors';
 
 export const runtime = 'nodejs';
 
@@ -8,5 +8,5 @@ export async function OPTIONS(request: Request): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  return verifyAttendance(request);
+  return withCors(await verifyAttendance(request), request.headers.get('origin'));
 }

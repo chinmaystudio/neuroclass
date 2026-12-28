@@ -1,5 +1,5 @@
 import { getActiveAttendanceSession } from '../../../../services/attendanceApi';
-import { handleOptions } from '../../../../lib/cors';
+import { handleOptions, withCors } from '../../../../lib/cors';
 
 export const runtime = 'nodejs';
 
@@ -8,5 +8,7 @@ export async function OPTIONS(request: Request): Promise<Response> {
 }
 
 export async function GET(request: Request): Promise<Response> {
-  return getActiveAttendanceSession(request);
+  const response = withCors(await getActiveAttendanceSession(request), request.headers.get('origin'));
+  response.headers.set('Cache-Control', 'private, no-store');
+  return response;
 }

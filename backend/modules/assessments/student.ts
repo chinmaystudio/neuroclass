@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isDeepStrictEqual } from 'node:util';
 import { badRequest, conflict, db, dbFail, forbidden, notFound, type AuthedUser } from '../core/http';
 import { audit, requireStudent } from '../core/access';
 import {
@@ -142,7 +143,7 @@ export async function recordConsent(attemptId: string, user: AuthedUser) {
 }
 
 /** Starts the server timer once the pre-exam checks are complete. */
-export async function beginAttempt(attemptId: string, user: AuthedUser) {
+export async function beginAttempt(attemptId: string, user: AuthedUser, raw: unknown = {}) {
   const { attempt, test } = await loadOwnAttempt(attemptId, user);
   if (attempt.status === 'in_progress') return getAttemptState(attemptId, user);
   if (attempt.status !== 'calibrating') throw conflict('This attempt has already finished.');
@@ -152,6 +153,13 @@ export async function beginAttempt(attemptId: string, user: AuthedUser) {
     if (attempt.identity_status === 'failed') throw forbidden('Identity verification failed. Ask your teacher to review your attempt.');
     if (attempt.identity_status === 'pending') throw conflict('Verify your identity with the camera before starting.');
     if (attempt.identity_status === 'manual_review' && security.proctoringFailurePolicy === 'block') throw conflict('Face verification is unavailable and this test requires it. Ask your teacher to approve your identity.');
+  }
+  // Browser signals are advisory, not proof that a modified client is in full
+  // screen. Do not start a newly calibrated exam without an explicit signal.
+  const signals = z.object({ fullscreen: z.boolean().optional(), visible: z.boolean().optional() }).safeParse(raw);
+  if (!signals.success) throw badRequest('Invalid exam readiness signals.');
+  if (security.requireFullscreen && (signals.data.fullscreen !== true || signals.data.visible !== true)) {
+    throw conflict('Enter full screen and keep the exam tab visible before starting.');
   }
   if (availabilityOf(test) !== 'active') throw conflict('This test is no longer accepting attempts.');
   const now = new Date();
@@ -216,11 +224,8 @@ export async function saveAnswer(attemptId: string, questionId: string, user: Au
     throw conflict('Time is up. Your saved answers have been submitted.', { status: 'auto_submitted' });
   }
   if (!attempt.question_order.includes(questionId)) throw notFound('Question not found in this attempt.');
-  // Independent reads in parallel: the question's type and the current answer row.
-  const [{ data: question }, { data: existing }] = await Promise.all([
-    db().from('test_questions').select('id,type').eq('id', questionId).eq('test_id', test.id).maybeSingle(),
-    db().from('attempt_answers').select('id,revision').eq('attempt_id', attemptId).eq('question_id', questionId).maybeSingle(),
-  ]);
+  const { data: question, error: questionError } = await db().from('test_questions').select('id,type').eq('id', questionId).eq('test_id', test.id).maybeSingle();
+  if (questionError) dbFail('read question', questionError);
   if (!question) throw notFound('Question not found in this attempt.');
   let response: unknown;
   try {
@@ -231,22 +236,34 @@ export async function saveAnswer(attemptId: string, questionId: string, user: Au
   if (question.type === 'coding' && response && !(readQuestionLanguages(await loadQuestions(test.id), questionId) ?? []).includes((response as any).language)) {
     throw badRequest('That language is not allowed for this question.');
   }
-  // Out-of-order offline replays must never overwrite a newer answer.
-  if (existing && input.revision !== undefined && input.revision < existing.revision) return { saved: false, stale: true, revision: existing.revision };
-  const revision = input.revision ?? (existing?.revision ?? 0) + 1;
-  const row = { response, marked_for_review: input.markedForReview, revision, saved_at: new Date().toISOString() };
-  // The answer write and the activity timestamp don't depend on each other.
-  const [result] = await Promise.all([
-    existing
-      ? db().from('attempt_answers').update(row).eq('id', existing.id)
-      : db().from('attempt_answers').insert({ attempt_id: attemptId, question_id: questionId, ...row }),
-    db().from('attempts').update({ last_activity_at: row.saved_at }).eq('id', attemptId),
-  ]);
-  if (result.error) {
-    if (result.error.code === '23505') return saveAnswer(attemptId, questionId, user, raw);
-    dbFail('save answer', result.error);
+
+  // Compare-and-swap against the last observed revision. A concurrent writer
+  // cannot replace a newer cloud answer, even if it read the old row first.
+  // Replaying exactly the same revision/content is an idempotent acknowledgement;
+  // equal revisions with different contents require explicit conflict resolution.
+  for (let tryNumber = 0; tryNumber < 5; tryNumber++) {
+    const { data: existing, error: readError } = await db().from('attempt_answers').select('id,revision,response,marked_for_review,saved_at').eq('attempt_id', attemptId).eq('question_id', questionId).maybeSingle();
+    if (readError) dbFail('read answer revision', readError);
+    if (existing && input.revision !== undefined && input.revision <= existing.revision) {
+      if (input.revision === existing.revision && isDeepStrictEqual(response, existing.response) && input.markedForReview === existing.marked_for_review) {
+        return { saved: true, revision: existing.revision, savedAt: existing.saved_at };
+      }
+      return { saved: false, stale: true, revision: existing.revision };
+    }
+    const revision = input.revision ?? (existing?.revision ?? 0) + 1;
+    const row = { response, marked_for_review: input.markedForReview, revision, saved_at: new Date().toISOString() };
+    const result = existing
+      ? await db().from('attempt_answers').update(row).eq('id', existing.id).eq('revision', existing.revision).select('id')
+      : await db().from('attempt_answers').insert({ attempt_id: attemptId, question_id: questionId, ...row }).select('id');
+    if (result.error) {
+      if (result.error.code === '23505') continue;
+      dbFail('save answer', result.error);
+    }
+    if (!result.data?.length) continue;
+    await db().from('attempts').update({ last_activity_at: row.saved_at }).eq('id', attemptId).lt('last_activity_at', row.saved_at);
+    return { saved: true, revision, savedAt: row.saved_at };
   }
-  return { saved: true, revision, savedAt: row.saved_at };
+  throw conflict('Concurrent answer updates prevented this save. Retry after checking the latest saved answer.');
 }
 
 function readQuestionLanguages(questions: QuestionRow[], questionId: string) {
@@ -273,7 +290,9 @@ export async function submitAttempt(attemptId: string, user: AuthedUser) {
   if (attempt.status !== 'in_progress') throw conflict('This attempt cannot be submitted.');
   // Only the request that wins the conditional lock grades the attempt; a
   // concurrent duplicate (double click, retry) is reported as already submitted.
-  const won = await finalizeAttempt(attempt, test, 'student');
+  // The deadline belongs to the server, not a client-provided submit reason.
+  const source = isExpired(attempt.expires_at, new Date()) ? 'timeout' : 'student';
+  const won = await finalizeAttempt(attempt, test, source);
   const { attempt: fresh } = await loadOwnAttempt(attemptId, user);
   return { alreadySubmitted: !won, ...(await resultView(fresh, test)) };
 }

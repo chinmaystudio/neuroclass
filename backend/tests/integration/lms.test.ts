@@ -172,7 +172,15 @@ suite('consolidated LMS (integration)', () => {
     });
 
     it('begins with a server deadline; autosave and resume work', async () => {
-      const begun = await call('POST', `attempts/${attemptId}/begin`, S_A.token);
+      for (const invalid of [{}, { fullscreen: true, visible: false }, { fullscreen: false, visible: true }]) {
+        const denied = await call('POST', `attempts/${attemptId}/begin`, S_A.token, invalid);
+        expect(denied.status).toBe(409);
+        expect(denied.body.error).toMatch(/full screen/i);
+        const stillCalibrating = await call('GET', `attempts/${attemptId}`, S_A.token);
+        expect(stillCalibrating.body.attempt.status).toBe('calibrating');
+        expect(stillCalibrating.body.questions).toHaveLength(0);
+      }
+      const begun = await call('POST', `attempts/${attemptId}/begin`, S_A.token, { fullscreen: true, visible: true });
       expect(begun.status).toBe(200);
       expect(begun.body.attempt.status).toBe('in_progress');
       const remaining = new Date(begun.body.attempt.expiresAt).getTime() - Date.now();
@@ -185,6 +193,16 @@ suite('consolidated LMS (integration)', () => {
       // Offline queue replay: a stale revision must not overwrite a newer answer.
       await call('PUT', `attempts/${attemptId}/answers/${q3}`, S_A.token, { response: { text: 'newton' }, revision: 5 });
       expect((await call('PUT', `attempts/${attemptId}/answers/${q3}`, S_A.token, { response: { text: 'Galileo' }, revision: 2 })).body.stale).toBe(true);
+      const replay = await call('PUT', `attempts/${attemptId}/answers/${q3}`, S_A.token, { response: { text: 'newton' }, revision: 5 });
+      expect(replay.body).toMatchObject({ saved: true, revision: 5 });
+      const equalConflict = await call('PUT', `attempts/${attemptId}/answers/${q3}`, S_A.token, { response: { text: 'Galileo' }, revision: 5 });
+      expect(equalConflict.body).toMatchObject({ saved: false, stale: true, revision: 5 });
+      await Promise.all([
+        call('PUT', `attempts/${attemptId}/answers/${q3}`, S_A.token, { response: { text: 'newton' }, revision: 7 }),
+        call('PUT', `attempts/${attemptId}/answers/${q3}`, S_A.token, { response: { text: 'Galileo' }, revision: 6 }),
+      ]);
+      const cloud = await call('GET', `attempts/${attemptId}`, S_A.token);
+      expect(cloud.body.answers[q3]).toMatchObject({ revision: 7, response: { text: 'newton' } });
       await call('POST', `attempts/${attemptId}/answers`, S_A.token, { answers: [{ questionId: q4, response: { text: 'An object stays at rest unless acted on.' } }] });
       // Wrong response shape is rejected.
       expect((await call('PUT', `attempts/${attemptId}/answers/${q1}`, S_A.token, { response: { optionIds: ['o1', 'o2'] } })).status).toBe(400);
@@ -442,6 +460,19 @@ suite('consolidated LMS (integration)', () => {
       const { rows } = await pg.pool.query('select status, score, submission_source from attempts where id = $1', [a.attempt.id]);
       expect(rows[0]).toMatchObject({ status: 'evaluated', score: 3, submission_source: 'timeout' });
     });
+    it('uses the server deadline when classifying a late explicit submit', async () => {
+      const created = await call('POST', `classrooms/${CLASS_A}/tests`, T_A.token, { title: 'Late explicit submit', durationMinutes: 1, config: { submissionGraceSeconds: 20 }, security: { requireFullscreen: false } });
+      await call('PUT', `tests/${created.body.id}/questions`, T_A.token, [mcq('q', 0, 3)]);
+      await call('POST', `tests/${created.body.id}/publish`, T_A.token, {});
+      const a = (await call('POST', `tests/${created.body.id}/attempts`, S_A.token)).body;
+      const q = a.questions[0];
+      await call('PUT', `attempts/${a.attempt.id}/answers/${q.id}`, S_A.token, { response: { optionIds: [q.options.find((o: any) => o.text === 'A').id] } });
+      await pg.pool.query("update attempts set expires_at = now() - interval '1 second' where id = $1", [a.attempt.id]);
+      const submitted = await call('POST', `attempts/${a.attempt.id}/submit`, S_A.token, { source: 'student' });
+      expect(submitted.status).toBe(200);
+      const { rows } = await pg.pool.query('select score, submission_source from attempts where id = $1', [a.attempt.id]);
+      expect(rows[0]).toMatchObject({ score: 3, submission_source: 'timeout' });
+    });
     it('refuses attempts before a scheduled start and after a window closes', async () => {
       const created = await call('POST', `classrooms/${CLASS_A}/tests`, T_A.token, { title: 'Later', durationMinutes: 5 });
       await call('PUT', `tests/${created.body.id}/questions`, T_A.token, [mcq('q', 0)]);
@@ -467,7 +498,7 @@ suite('consolidated LMS (integration)', () => {
       expect(res.body).toMatchObject({ verified: false, reason: 'service_unavailable', identityStatus: 'manual_review', canProceed: true });
       const ev = await pg.pool.query("select event_type from proctoring_events where attempt_id = $1 order by occurred_at", [a.attempt.id]);
       expect(ev.rows.map((r: any) => r.event_type)).toContain('liveness_unavailable');
-      expect((await call('POST', `attempts/${a.attempt.id}/begin`, S_A.token)).body.attempt.status).toBe('in_progress');
+      expect((await call('POST', `attempts/${a.attempt.id}/begin`, S_A.token, { fullscreen: true, visible: true })).body.attempt.status).toBe('in_progress');
     });
     it('rejects malformed ids and oversized bodies safely', async () => {
       expect((await call('GET', 'tests/not-a-uuid', T_A.token)).status).toBe(400);

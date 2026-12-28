@@ -146,7 +146,7 @@ suite(`classroom load: ${N} students`, () => {
       let state = start.body;
       if (state.attempt.status === 'calibrating') {
         await call('POST', `attempts/${attemptId}/consent`, s.token);
-        state = (await call('POST', `attempts/${attemptId}/begin`, s.token)).body;
+        state = (await call('POST', `attempts/${attemptId}/begin`, s.token, { fullscreen: true, visible: true })).body;
       }
       expect(state.attempt.status).toBe('in_progress');
       const byId = new Map<string, any>(state.questions.map((q: any) => [q.id, q]));
