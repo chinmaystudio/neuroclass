@@ -4,6 +4,7 @@ import { api } from '../lms/api';
 import type { EditableQuestion } from '../lms/types';
 import { Button, ErrorNote, Field, inputClass, Modal } from '../lms/ui';
 import { blankQuestion } from './QuestionEditor';
+import { generatedOptions } from './generatedOptions';
 
 /**
  * AI-generated questions are CANDIDATES. Nothing is added to the test until the
@@ -14,14 +15,14 @@ type Generated = { text?: string; question?: string; type?: string; marks?: numb
 
 function toEditable(g: Generated): EditableQuestion {
   const prompt = String(g.text ?? g.question ?? '').trim();
-  const options = Array.isArray(g.options) ? g.options.filter(Boolean) : [];
+  const options = generatedOptions(g.options, g.correctAnswer);
   const answer = String(g.correctAnswer ?? '').trim();
   if (options.length >= 2) {
     const q = blankQuestion('mcq');
     q.prompt = prompt;
     q.marks = Number(g.marks) || 1;
-    q.options = options.map((text) => ({ text, isCorrect: text.trim().toLowerCase() === answer.toLowerCase() }));
-    if (!q.options.some((o) => o.isCorrect)) q.options[0].isCorrect = true; // teacher must confirm
+    q.options = options;
+    // Never guess a correct option: unresolved candidates require teacher review.
     q.explanation = g.explanation ?? '';
     return q;
   }
@@ -52,7 +53,7 @@ export const AIQuestionGenerator: React.FC<{ subject: string; onAdd: (questions:
       const res = await api.postLegacy<{ test: { questions: Generated[] } }>('/api/ai/generate-test', { topic, subject: subj, difficulty, questionCount: count, durationMins: 30, totalMarks: Math.max(count, count * 2), instructions: instructions || undefined });
       const list = (res.test?.questions ?? []).map(toEditable).filter((q) => q.prompt);
       setCandidates(list);
-      setSelected(new Set(list.map((_, i) => i)));
+      setSelected(new Set(list.map((q, i) => q.type === "mcq" && q.options.filter(o => o.isCorrect).length !== 1 ? -1 : i).filter(i => i >= 0)));
       if (!list.length) setError('The AI returned no usable questions. Try a more specific topic.');
     } catch (e) { setError((e as Error).message); } finally { setLoading(false); }
   };
@@ -71,12 +72,12 @@ export const AIQuestionGenerator: React.FC<{ subject: string; onAdd: (questions:
         <Button loading={loading} disabled={topic.trim().length < 2} onClick={() => void generate()} icon={<Sparkles size={14} />}>{candidates.length ? 'Generate again' : 'Generate'}</Button>
         {candidates.length > 0 && (
           <div className="space-y-2">
-            <p className="text-xs text-ink-2">Review each suggestion. Selected questions are added to your test as editable drafts — check every answer key before saving.</p>
+            <p className="text-xs text-ink-2">Review each suggestion. Selected questions are added to your test as editable drafts — check every answer key before saving. Unresolved multiple-choice keys are not preselected.</p>
             {candidates.map((q, i) => (
               <button key={i} type="button" onClick={() => setSelected((s) => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); return n; })} className="flex w-full items-start gap-3 rounded-card border border-line p-3 text-left text-sm hover:bg-surface-2 ">
                 {selected.has(i) ? <CheckSquare size={18} className="mt-0.5 shrink-0 text-primary" /> : <Square size={18} className="mt-0.5 shrink-0 text-ink-2" />}
                 <span className="min-w-0"><span className="block font-semibold">{q.prompt}</span>
-                  {q.options.length > 0 && <span className="mt-1 block text-xs text-ink-2">{q.options.map((o) => `${o.isCorrect ? '✓ ' : ''}${o.text}`).join(' · ')}</span>}
+                  {q.type === "mcq" && q.options.filter(o => o.isCorrect).length !== 1 && <span className="mt-1 block text-xs font-semibold text-warning-ink">Answer key unresolved: choose and verify the correct option before publishing.</span>}{q.options.length > 0 && <span className="mt-1 block text-xs text-ink-2">{q.options.map((o) => `${o.isCorrect ? '✓ ' : ''}${o.text}`).join(' · ')}</span>}
                   {q.acceptedAnswers.length > 0 && <span className="mt-1 block text-xs text-ink-2">Answer: {q.acceptedAnswers[0]}</span>}
                 </span>
               </button>

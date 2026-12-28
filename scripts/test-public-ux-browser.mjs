@@ -11,6 +11,10 @@ const server = await createServer({
   plugins: [{
     name:'local-dialog-ux-fixture',
     configureServer(vite) {
+      vite.middlewares.use('/__generated-questions-fixture', (_req, res) => {
+        res.setHeader('Content-Type', 'text/html');
+        void vite.transformIndexHtml('/__generated-questions-fixture', '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/scripts/fixtures/generated-questions.tsx"></script></body></html>').then(html => res.end(html));
+      });
       vite.middlewares.use('/__dialog-ux-fixture', (_req, res) => {
         res.setHeader('Content-Type', 'text/html');
         void vite.transformIndexHtml('/__dialog-ux-fixture', '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/scripts/fixtures/dialog-ux.tsx"></script></body></html>').then(html => res.end(html));
@@ -109,6 +113,18 @@ try {
   assert.equal(await page.evaluate(()=>document.body.style.overflow),'');
   console.log('Signed-in shell UI-kit drawer breakpoint and focus passed using synthetic page.');
 
+  await page.goto(base+'/__generated-questions-fixture');
+  await page.getByPlaceholder("e.g. Newton's laws of motion").fill('Synthetic questions');
+  await page.getByRole('button',{name:'Generate',exact:true}).click();
+  await page.getByRole('button',{name:'Add 1 question',exact:true}).waitFor();
+  assert.equal(await page.getByText('Answer key unresolved:',{exact:false}).count(),3);
+  await page.getByRole('button',{name:/Unmatched answer/}).click();
+  await page.getByRole('button',{name:'Add 2 questions',exact:true}).click();
+  const added=JSON.parse(await page.getByTestId('added').textContent());
+  assert.deepEqual(added[0].correct,['blue']);
+  assert.deepEqual(added[1].correct,[]);
+  assert(added[1].problems.includes('Mark the correct option.'));
+  console.log('AI generated question selection and teacher validation passed with synthetic provider output.');
   await page.goto(base+'/__dialog-ux-fixture');
   const openParent=page.getByRole('button',{name:'Open parent'});
   const parent=page.getByRole('dialog',{name:'Parent'});
