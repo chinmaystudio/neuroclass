@@ -59,6 +59,7 @@ try {
   const drawer = page.getByRole('dialog',{name:'Menu'});
   await menu.click();
   await drawer.waitFor();
+  await page.waitForFunction(()=>document.body.style.overflow==='hidden' && !!document.activeElement?.closest('[role=dialog]'));
   assert.equal(await page.evaluate(()=>document.body.style.overflow),'hidden');
   for (const direction of ['Tab','Shift+Tab']) for (let i=0;i<12;i++) {
     await page.keyboard.press(direction);
@@ -66,6 +67,7 @@ try {
   }
   await page.keyboard.press('Escape');
   await drawer.waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.body.style.overflow==='' && document.activeElement?.getAttribute('aria-label')==='Open menu');
   assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Open menu');
   assert.equal(await page.evaluate(()=>document.body.style.overflow),'');
   await menu.click();
@@ -73,16 +75,19 @@ try {
   const auth = page.getByRole('dialog',{name:'Sign in to NeuroClass'});
   await auth.waitFor();
   await drawer.waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.body.style.overflow==='hidden' && document.activeElement?.getAttribute('autocomplete')==='email');
   assert.equal(await page.evaluate(()=>document.body.style.overflow),'hidden');
   assert(await auth.getByLabel('Email').evaluate(el=>el===document.activeElement));
   await page.keyboard.press('Escape');
   await auth.waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.body.style.overflow==='' && document.activeElement?.getAttribute('aria-label')==='Open menu');
   assert.equal(await page.evaluate(()=>document.body.style.overflow),'');
   assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Open menu');
   await menu.click();
   await drawer.waitFor();
   await page.setViewportSize({width:768,height:700});
   await drawer.waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.body.style.overflow==='' && document.activeElement?.id==='main-content');
   assert.equal(await page.evaluate(()=>document.body.style.overflow),'');
   assert.equal(await page.evaluate(()=>document.activeElement?.id),'main-content');
   console.log('Public main landmarks, reflow (320/768/1024), skip navigation, drawer focus, sign-in transition and responsive closing passed.');
@@ -93,12 +98,14 @@ try {
   await page.getByRole('button',{name:'Open navigation'}).click();
   const portalDrawer=page.getByRole('dialog',{name:'Navigation'});
   await portalDrawer.waitFor();
+  await page.waitForFunction(()=>!!document.activeElement?.closest('[role=dialog]'));
   for(let i=0;i<12;i++) {
     await page.keyboard.press('Tab');
     assert(await page.evaluate(()=>Boolean(document.activeElement?.closest('[role="dialog"]'))),'app drawer focus escaped');
   }
   await page.setViewportSize({width:1024,height:700});
   await portalDrawer.waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.body.style.overflow==='');
   assert.equal(await page.evaluate(()=>document.body.style.overflow),'');
   console.log('Signed-in shell UI-kit drawer breakpoint and focus passed using synthetic page.');
 
@@ -110,12 +117,14 @@ try {
   await parent.waitFor();
   await parent.getByRole('button',{name:'Open child'}).click();
   await child.waitFor();
+  await page.waitForFunction(()=>document.activeElement?.closest('[role=dialog]')?.querySelector('h2')?.textContent==='Child');
   for(let i=0;i<6;i++) {
     await page.keyboard.press('Tab');
     assert(await child.evaluate(el=>el.contains(document.activeElement)));
   }
   await page.keyboard.press('Escape');
   await child.waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Open child');
   assert(await parent.isVisible());
   assert(await parent.getByRole('button',{name:'Open child'}).evaluate(el=>el===document.activeElement));
   assert.equal(await page.evaluate(()=>document.body.style.overflow),'hidden');
@@ -133,6 +142,7 @@ try {
   assert.equal(await page.evaluate(()=>document.body.style.overflow),'hidden');
   await page.keyboard.press('Escape');
   await child.waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.body.style.overflow==='scroll' && document.activeElement?.textContent?.trim()==='Open parent');
   assert.equal(await page.evaluate(()=>document.body.style.overflow),'scroll');
   assert(await openParent.evaluate(el=>el===document.activeElement));
   console.log('Nested dialogs: topmost Escape, non-dismissible dialog, focus restore and original scroll style passed.');
