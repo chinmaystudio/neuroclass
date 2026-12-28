@@ -1,48 +1,12 @@
-import ReactGA from "react-ga4";
-
-const GA_MEASUREMENT_ID = (import.meta as any).env.VITE_GA_MEASUREMENT_ID;
-
-export const initGA = () => {
-  if (GA_MEASUREMENT_ID) {
-    ReactGA.initialize(GA_MEASUREMENT_ID);
-    console.log("[Analytics] Initialized GA4");
-  } else {
-    console.warn("[Analytics] Measurement ID missing, GA4 disabled");
-  }
-};
-
-export const logPageView = (path: string) => {
-  if (GA_MEASUREMENT_ID) {
-    ReactGA.send({ hitType: "pageview", page: path });
-  }
-};
-
-export const logEvent = (category: string, action: string, label?: string) => {
-  if (GA_MEASUREMENT_ID) {
-    ReactGA.event({
-      category,
-      action,
-      label,
-    });
-  }
-};
-
-export const logMalpracticeDetected = (type: string, reason: string) => {
-  if (GA_MEASUREMENT_ID) {
-    ReactGA.event({
-      category: "Proctoring",
-      action: "Malpractice Detected",
-      label: `${type}: ${reason}`,
-    });
-  }
-};
-
-export const logClassroomCreated = (className: string) => {
-  if (GA_MEASUREMENT_ID) {
-    ReactGA.event({
-      category: "Management",
-      action: "Classroom Created",
-      label: className,
-    });
-  }
-};
+/**
+ * Optional third-party telemetry is intentionally disabled. A measurement ID
+ * alone is not consent. Retain these signatures for callers; do not initialize
+ * GA, inject tags, set cookies or transmit classroom, identity or exam events.
+ * Introduce strictly public, minimized measurement only after an independent
+ * consent/withdrawal design and deployment review.
+ */
+export const initGA = (): void => {};
+export const logPageView = (_path: string): void => {};
+export const logEvent = (_category: string, _action: string, _label?: string): void => {};
+export const logMalpracticeDetected = (_type: string, _reason: string): void => {};
+export const logClassroomCreated = (_className: string): void => {};

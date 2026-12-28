@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { BookOpen, GraduationCap } from '../ui/icons-compat';
 import { Button, Field, InfoCard, Input, Modal, PasswordInput } from '../ui';
 import { GoogleMark } from '../../features/auth/GoogleAuth';
+import { SignupTerms } from '../../features/public/SignupTerms';
 import { twMerge } from 'tailwind-merge';
 import { clsx, type ClassValue } from 'clsx';
 import { authService } from '../../services/authService';
@@ -39,6 +40,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSelectR
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [termsAccepted, setTermsAccepted] = useState(false);
 
   const handleRoleSelect = (selectedRole: 'teacher' | 'student') => {
     setRole(selectedRole);
@@ -48,6 +50,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSelectR
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (authMode === 'signup' && !termsAccepted) { setError('Read and accept the Terms of Service before creating an account.'); return; }
     setLoading(true);
     setError('');
 
@@ -79,6 +82,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSelectR
     setEmail('');
     setPhone('');
     setPassword('');
+    setTermsAccepted(false);
     setError('');
     onClose();
   };
@@ -86,12 +90,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSelectR
   React.useEffect(() => {
     if (isOpen) {
       setStep(authMode === 'signup' ? 1 : 2);
+      setTermsAccepted(false);
     }
   }, [isOpen, authMode]);
 
   const isSignup = authMode === 'signup';
   const [googleBusy, setGoogleBusy] = useState(false);
   const continueWithGoogle = async () => {
+    if (isSignup && !termsAccepted) { setError('Read and accept the Terms of Service before signing up with Google.'); return; }
     setGoogleBusy(true);
     setError('');
     try {
@@ -104,7 +110,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSelectR
   };
   const googleButton = (
     <>
-      <Button type="button" variant="outline" size="lg" className="w-full" loading={googleBusy} iconLeft={<GoogleMark />} onClick={() => void continueWithGoogle()}>
+      <Button type="button" variant="outline" size="lg" className="w-full" loading={googleBusy} disabled={isSignup && !termsAccepted} iconLeft={<GoogleMark />} onClick={() => void continueWithGoogle()}>
         {isSignup ? 'Sign up with Google' : 'Continue with Google'}
       </Button>
       <div className="flex items-center gap-3 text-support text-ink-2" aria-hidden><span className="h-px flex-1 bg-line" />or<span className="h-px flex-1 bg-line" /></div>
@@ -135,6 +141,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSelectR
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate={false}>
+          {isSignup && <SignupTerms checked={termsAccepted} onChange={setTermsAccepted} />}
+          {!isSignup && <p className="text-support text-ink-2">New to NeuroClass? Google may create a sign-in identity. You will review the terms before choosing your first classroom role.</p>}
           {googleButton}
           {isSignup && (
             <>
@@ -147,7 +155,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSelectR
             <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={isSignup ? 'new-password' : 'current-password'} required minLength={6} />
           </Field>
           {error && <InfoCard tone="danger">{error}</InfoCard>}
-          <Button type="submit" size="lg" loading={loading} className="w-full">{isSignup ? 'Create account' : 'Sign in'}</Button>
+          <Button type="submit" size="lg" disabled={isSignup && !termsAccepted} loading={loading} className="w-full">{isSignup ? 'Create account' : 'Sign in'}</Button>
           <div className="flex flex-wrap items-center justify-between gap-2 text-support text-ink-2">
             {isSignup ? (
               <>

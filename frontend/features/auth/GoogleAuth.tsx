@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { Button, buttonClasses, InfoCard, Modal, Spinner } from '../../components/ui';
 import { BookOpen, GraduationCap } from '../../components/ui/icons-compat';
 import { PublicPage } from '../public/PublicLayout';
+import { SignupTerms } from '../public/SignupTerms';
 import { usePageMeta } from '../public/usePageMeta';
 
 /** Google's own mark (multicolour "G"), as Google's sign-in branding requires. */
@@ -65,9 +66,13 @@ export const RoleChooser: React.FC = () => {
   const navigate = useNavigate();
   const [busy, setBusy] = React.useState<'teacher' | 'student' | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [acceptedFor, setAcceptedFor] = React.useState<string | null>(null);
+  React.useEffect(() => { setAcceptedFor(null); }, [user?.id, needsRole]);
   if (!user || !needsRole) return null;
+  const accepted = acceptedFor === user.id;
 
   const pick = async (role: 'teacher' | 'student') => {
+    if (!accepted) { setError('Read and accept the Terms of Service before choosing a role.'); return; }
     setBusy(role);
     setError(null);
     try {
@@ -91,11 +96,12 @@ export const RoleChooser: React.FC = () => {
       footer={<Button variant="text" onClick={() => void logout()} disabled={Boolean(busy)}>Sign out</Button>}
     >
       <div className="flex flex-col gap-3">
+        <SignupTerms checked={accepted} onChange={v => setAcceptedFor(v ? user.id : null)} />
         {([
           { id: 'teacher' as const, title: 'I’m a teacher', body: 'Create classrooms, tests and assignments, and take attendance.', icon: <GraduationCap size={22} /> },
           { id: 'student' as const, title: 'I’m a student', body: 'Join classes with a code, take tests and submit assignments.', icon: <BookOpen size={22} /> },
         ]).map((opt) => (
-          <button key={opt.id} type="button" disabled={Boolean(busy)} onClick={() => void pick(opt.id)} className="focus-ring flex items-start gap-4 rounded-card border border-line bg-surface p-4 text-left transition-colors hover:border-primary hover:bg-primary-light disabled:opacity-60">
+          <button key={opt.id} type="button" disabled={Boolean(busy) || !accepted} onClick={() => void pick(opt.id)} className="focus-ring flex items-start gap-4 rounded-card border border-line bg-surface p-4 text-left transition-colors hover:border-primary hover:bg-primary-light disabled:opacity-60">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-card bg-primary-light text-primary-dark">{opt.icon}</span>
             <span className="min-w-0 flex-1"><span className="block text-card text-ink">{opt.title}</span><span className="block text-support text-ink-2">{opt.body}</span></span>
             {busy === opt.id && <Spinner inline label="Saving" />}

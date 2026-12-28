@@ -1,6 +1,6 @@
 import React from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { SITE, isPrivatePath } from '../../config/site';
+import { Link } from 'react-router-dom';
+import { SITE } from '../../config/site';
 import { Breadcrumbs, type Crumb } from '../../components/ui';
 
 const FOOTER_LINKS = [
@@ -47,38 +47,5 @@ export const Prose: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   </div>
 );
 
-declare global { interface Window { adsbygoogle?: unknown[] } }
-
-let adScriptRequested = false;
-
-/**
- * One display ad unit, labelled "Advertisement". Renders only when AdSense is
- * configured, and never on signed-in, exam or attendance screens (Google
- * publisher policy: no ads on screens without publisher content).
- */
-export const AdSlot: React.FC<{ className?: string }> = ({ className }) => {
-  const { pathname } = useLocation();
-  const ref = React.useRef<HTMLModElement>(null);
-  const enabled = Boolean(SITE.adsenseClient && SITE.adsenseSlot) && !isPrivatePath(pathname);
-
-  React.useEffect(() => {
-    if (!enabled || !ref.current || ref.current.dataset.adsbygoogleStatus) return;
-    if (!adScriptRequested) {
-      adScriptRequested = true;
-      const s = document.createElement('script');
-      s.async = true;
-      s.crossOrigin = 'anonymous';
-      s.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(SITE.adsenseClient!)}`;
-      document.head.appendChild(s);
-    }
-    try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch { /* blocked by an extension */ }
-  }, [enabled, pathname]);
-
-  if (!enabled) return null;
-  return (
-    <aside aria-label="Advertisement" className={`my-10 border-y border-line-2 py-4 ${className ?? ''}`}>
-      <p className="mb-2 text-meta text-ink-2">Advertisement</p>
-      <ins ref={ref} key={pathname} className="adsbygoogle block" style={{ display: 'block' }} data-ad-client={SITE.adsenseClient!} data-ad-slot={SITE.adsenseSlot!} data-ad-format="auto" data-full-width-responsive="true" />
-    </aside>
-  );
-};
+/** No ad request or script is emitted. Do not enable ads by setting a publisher id alone. */
+export const AdSlot: React.FC<{ className?: string }> = () => null;

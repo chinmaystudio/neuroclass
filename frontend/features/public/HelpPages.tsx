@@ -33,7 +33,14 @@ export const GuidePage: React.FC = () => {
   const guide = GUIDES.find((g) => g.slug === slug);
   usePageMeta(guide ? { title: guide.title, description: guide.description, path: `/help/${guide.slug}`, type: 'article' } : { title: 'Page not found', noindex: true });
   if (!guide) return <NotFoundPage />;
-  const others = GUIDES.filter((g) => g.slug !== guide.slug).slice(0, 3);
+  const related: Record<string, string[]> = {
+    'creating-a-test': ['choosing-assessment-formats','coding-exams-in-the-browser','how-proctoring-works'],
+    'coding-exams-in-the-browser': ['creating-a-test','choosing-assessment-formats','getting-started-students'],
+    'choosing-assessment-formats': ['creating-a-test','coding-exams-in-the-browser','getting-started-teachers'],
+    'getting-started-teachers': ['creating-a-test','choosing-assessment-formats','verified-attendance'],
+  };
+  const recommendation = related[guide.slug];
+  const others = recommendation ? recommendation.flatMap(slug => GUIDES.filter(g => g.slug === slug)) : GUIDES.filter(g => g.slug !== guide.slug).slice(0, 3);
   return (
     <PublicPage
       title={guide.title}

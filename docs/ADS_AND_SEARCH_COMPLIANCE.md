@@ -1,34 +1,23 @@
-# Google AdSense and Google Search readiness
+# Search, consent, contact and advertising release decisions
 
-What Google requires for a site to show AdSense ads and to be indexed, how NeuroClass meets each requirement, and what the site owner still has to do. Sources: AdSense eligibility requirements and Program policies, Google Publisher Policies, AdSense required content (privacy), Google's EU user consent requirements, ads.txt guidance, and Google Search Essentials. Not legal advice.
+## Google Search versus advertising
 
-## Google Search (indexing)
+Google's [technical requirements for Search](https://developers.google.com/search/docs/essentials/technical) are public crawler access, a working page and indexable content. Privacy, contact and terms pages improve transparency but are not an application or a ranking guarantee. Follow the separate [search release checks](SEARCH_RELEASE_CHECKS.md).
 
-See [Search release checks](SEARCH_RELEASE_CHECKS.md) for current eligibility requirements, static HTML and route behavior, tests and Search Console submission steps.
+**Advertising is off.** The UI does not load Google Analytics or request advertising. Setting old VITE_GA_MEASUREMENT_ID, VITE_ADSENSE_CLIENT or VITE_ADSENSE_SLOT values alone must not initiate tracking. A static site-verification tag or ads.txt file is not an ad tag and is not consent. Do not enable Auto ads or assume that a legal page or an account checkbox is a certified consent platform.
 
-## Google AdSense
+If advertising is requested later, first check [publisher policies](https://support.google.com/adsense/answer/10502938), [required privacy disclosures](https://support.google.com/adsense/answer/1348695), Google's [EU user consent policy](https://www.google.com/about/company/user-consent-policy/), and [Google-certified CMP requirements](https://support.google.com/adsense/answer/13554116). Identify actual vendors/placements, age groups and regions; provide required disclosures, vendor choices, withdrawal and opt-out links before sending any ad request. Do not send identifiers, names, grades, proctoring events, precise location or classroom content to ad/analytics vendors. An ordinary checkbox or hand-built “Accept cookies” banner is not evidence of certification. AdSense is not required for organic Search. No AdSense application or ad account change has been made.
 
-| Requirement | NeuroClass | Owner action |
-|---|---|---|
-| **Own or control the site.** AdSense verifies sites at the root-domain level; a `*.pages.dev` or `*.vercel.app` hosting subdomain can’t be added because you don’t own the root domain. | Site URL is configurable (`VITE_SITE_URL`); canonical URLs, sitemap and robots follow it. | **Buy a domain**, add it to the Cloudflare Pages project, set `VITE_SITE_URL=https://yourdomain`, then apply with that domain. |
-| Applicant is 18 or older | Not applicable to the site itself. | Apply with an adult’s account. |
-| High-quality, original content that attracts an audience | Guides, About and policy pages written for this product. | Add more guides over time; Google reviews content, not page counts. |
-| Easy navigation | Header (Features, Help, About) and footer (Help, About, Contact, Privacy, Terms) on every public page. | None. |
-| Privacy policy with the AdSense required disclosures | `/privacy` states that third-party vendors including Google use cookies to serve ads based on prior visits, explains Google’s advertising cookies, and links to Ads Settings, aboutads.info and Google’s partner-sites page. | Review the policy, and add your vendors if you enable other ad networks. |
-| Consent in the EEA, UK and Switzerland through a Google-certified CMP (TCF) | The privacy policy describes the consent message. | In AdSense, open **Privacy & messaging → European regulations**, create and publish the message. Google’s own message is a certified CMP. Do this **before** turning ads on. |
-| No ads on screens without publisher content (login, error, navigation, private communication, exam screens) | Ads render only through `AdSlot`, which is disabled on `/teacher`, `/student`, `/attendance` and exam screens, and appears only inside guide articles below real content. | Keep **Auto ads off**: auto ads could place ads on signed-in screens after navigation. Use the manual display unit. |
-| No click encouragement and accurate labels | Each unit is labelled "Advertisement", with no arrows or "support us" text. | Never click your own ads. |
-| ads.txt | Written automatically at build time when `VITE_ADSENSE_CLIENT` is set (`google.com, pub-…, DIRECT, f08c47fec0942fa0`). | None after setting the variable. |
-| Site verification | `google-adsense-account` meta tag added automatically when `VITE_ADSENSE_CLIENT` is set. | None. |
-| Contact information | `/contact` shows `VITE_CONTACT_EMAIL` when set. | Set it to a real support address. |
+## Checks for the operator and school
 
-## Environment variables (Cloudflare Pages → Settings → Variables, then redeploy)
+- Set VITE_CONTACT_EMAIL only to a monitored **owner-approved public** mailbox. Set VITE_SITE_OPERATOR to the organization's actual public name. Do not derive an address from Git commits, students, personal accounts, DNS or suggestions. Verify the site's recipient visually, and have the owner test receipt before claiming delivery. The contact buttons open the email client; the website does not send or store the message.
+- Document where each deployed processor stores and deletes records; validate the external face service, Drive copies, backups and logs. The public notice does not promise an unverified retention period, immediate worldwide deletion, or a legal basis that the operator has not established.
+- Unchecked sign-up terms acceptance is distinct from camera/location permissions, biometric enrollment, exam notices, and a guardian's authorization. The front end does not establish age, authority to act for an institution, or a legally sufficient consent record. If the use case calls for an auditable record, implement a server-controlled, versioned receipt and a withdrawal/review process before deployment. Browser permission alone is not legal consent.
+- Determine the actual jurisdictions, student ages, school/operator roles, and how access, correction, erasure and grievance requests will be fulfilled. Obtain appropriate professional review before collecting real students' biometric or location information. In India review the [Digital Personal Data Protection Act](https://www.indiacode.nic.in/bitstream/123456789/22037/1/a2023-22.pdf), its rules and [phased commencement notification](https://upload.indiacode.nic.in/showfile?actid=AC_CEN_45_0_00003_2023-22_1763464807080&filename=c56ceae6c383460ca69577428d36828b.pdf&type=hindinotification). Do not assume all sections are already in force or that an educational exception automatically applies. Also check other applicable laws and contracts.
+- A direct user-facing request route must be established before using the service for a real school. Do not advertise a functioning support address, published privacy officer, guaranteed response period, consent banner or account-deletion workflow unless it actually exists.
 
-| Variable | Example | Effect |
-|---|---|---|
-| `VITE_SITE_URL` | `https://neuroclass.app` | Canonical URLs, sitemap, robots |
-| `VITE_CONTACT_EMAIL` | `support@yourdomain` | Contact and policy pages |
-| `VITE_SITE_OPERATOR` | `Your name or organisation` | Named in the privacy policy |
-| `VITE_GOOGLE_SITE_VERIFICATION` | token from Search Console | Search Console verification meta |
-| `VITE_ADSENSE_CLIENT` | `ca-pub-1234567890123456` | AdSense account meta, ads.txt, ad script |
-| `VITE_ADSENSE_SLOT` | `1234567890` | The display unit shown in guides; ads stay off until both AdSense values are set |
+## Release tests
+
+Build, then run `node scripts/verify-search.mjs` and `node scripts/verify-privacy.mjs --require-contact`. Without an approved mailbox this last command should fail; `node scripts/verify-privacy.mjs` still validates the honest fallback and public notices. Test a synthetic new-account signup in staging: confirm email and Google signup require explicit, initially unchecked acceptance and that both policy links are usable without losing the form. Never use real student data to test analytics or advertising. Verify that optional third-party requests do not occur on both public and classroom routes.
+
+None of these checks certifies legal compliance, Google approval, receipt of a support email or indexing.

@@ -8,6 +8,101 @@ export type Section = { heading: string; paragraphs?: string[]; steps?: string[]
 export type Guide = { slug: string; title: string; description: string; audience: 'Teachers' | 'Students' | 'Everyone'; minutes: number; sections: Section[] };
 
 export const GUIDES: Guide[] = [
+{
+  slug: 'coding-exams-in-the-browser',
+  title: "Set up a coding exam with the browser IDE",
+  description: "Configure languages, sample inputs and hidden test cases in NeuroClass, then check what students can run and what teachers need to review.",
+  audience: "Teachers",
+  minutes: 5,
+  sections: [
+    {
+      heading: "Decide whether this should be a timed exam",
+      paragraphs: [
+        "Use a coding exam when you need a timed attempt and executable cases. For a multi-day lab or work that needs a report, use a classroom assignment instead. The browser editor and the code runner are separate: students can edit code in the browser, but a configured execution provider is needed to run it."
+      ]
+    },
+    {
+      heading: "Specify a program students can actually test",
+      paragraphs: [
+        "For example, ask for a program that reads a count followed by that many integers and prints their sum. State where input comes from, the permitted range, whether zero items is valid, and the exact output format. Prefer a single number without prompts such as “Enter a value”. That makes automated comparison meaningful."
+      ]
+    },
+    {
+      heading: "Choose languages and cases",
+      steps: [
+        "In the classroom Tests area, create a test and add a coding question. Choose the allowed languages and add starter code where it removes setup work rather than giving away the solution.",
+        "Add a visible example: input 3 followed by 4, −2 and 5 should produce 7. Enter numbers using ordinary ASCII minus signs and the whitespace format described in the prompt.",
+        "Add hidden cases with distinct purposes, such as all negative inputs or repeated values. Test an empty list only if your prompt explicitly allows it. Set case weights to reflect the learning objective.",
+        "Choose realistic execution limits. Run a known-correct solution and a deliberately incomplete one in a practice class so you know which cases each passes."
+      ]
+    },
+    {
+      heading: "What a student sees",
+      paragraphs: [
+        "The editor exposes the languages you selected, starter code if provided, and visible sample cases. Students can use sample runs and custom input to inspect output. A successful sample run is not a submission or a promise of full marks: hidden cases may test conditions the samples do not."
+      ]
+    },
+    {
+      heading: "Review a result before releasing it",
+      bullets: [
+        "Compare the submitted source, language and case outcomes. Look for ambiguous formatting instructions before assuming the program is incorrect.",
+        "A runner outage or an indeterminate result is different from a wrong answer. Hold the grade for review rather than awarding a zero for infrastructure failure.",
+        "Start with fictional users and an ungraded run. Check that students can reconnect, submit and see the intended release status in the deployment you will actually use."
+      ]
+    }
+  ]
+},
+{
+  slug: 'choosing-assessment-formats',
+  title: "Choose an assessment format: quiz, written answer, coding or file submission",
+  description: "Match your learning objective to the right NeuroClass assessment and decide what can be marked automatically and what needs a teacher.",
+  audience: "Teachers",
+  minutes: 5,
+  sections: [
+    {
+      heading: "Start with the evidence you need",
+      paragraphs: [
+        "Before adding a question, finish the sentence “I will know the student understands this when they can …”. Recognising a correct option, calculating a measurement, explaining a design decision and writing a working program are different kinds of evidence. Choose the response format after that decision."
+      ]
+    },
+    {
+      heading: "Choice questions for decisions",
+      bullets: [
+        "Use single-choice or true/false for one unambiguous answer. Distractors should represent plausible mistakes, not grammar clues.",
+        "Use multiple-select when several choices can be correct. If you enable partial credit, tell students before the test; selecting incorrect options can reduce credit. Decide explicitly whether negative marking is appropriate."
+      ]
+    },
+    {
+      heading: "Numbers and brief text",
+      bullets: [
+        "A numerical response is useful for a calculated value. Specify units in the prompt and configure a tolerance if rounding is acceptable. A measured voltage reported to two decimal places should not need the precision of an unrounded calculation.",
+        "For a short answer or fill-in-the-blank question, add accepted alternatives and review case sensitivity. For example, if both a full term and its abbreviation demonstrate the same learning, list both. Do not use exact text matching to judge an explanation."
+      ]
+    },
+    {
+      heading: "Reasoning, programs and uploaded work",
+      bullets: [
+        "Use a long answer for reasoning. Prepare a scoring guide that separates the conclusion from the justification, then review the student's response before publishing a score.",
+        "Use a coding question when behavior can be checked against inputs and expected output. Cover ordinary and boundary conditions, and explain what the sample cases do not establish.",
+        "For reports, diagrams and document uploads, use a classroom assignment. The exam question view directs students to assignment uploads; do not promise an in-exam file drop that students cannot use."
+      ]
+    },
+    {
+      heading: "A practical mixed assessment",
+      paragraphs: [
+        "For a data-structures lesson, ask students to select a suitable structure, explain one trade-off in writing, then implement a small operation in the coding workspace. The first item checks recognition, the second reasoning and the third behavior. Review them separately rather than treating successful code as proof that every design choice was understood."
+      ]
+    },
+    {
+      heading: "Pilot the grading policy",
+      steps: [
+        "Preview each item in a practice classroom and try a correct, partially correct and blank response where relevant.",
+        "Confirm how marks, feedback and results appear to a student. Do not release a score while manual review or a disputed case is unresolved.",
+        "If an assessment needs an alternative format or a correction, provide a clear way for students to contact their teacher."
+      ]
+    }
+  ]
+},
   {
     slug: 'mcp-integration',
     title: 'Connect AI tools to NeuroClass (MCP)',
@@ -96,7 +191,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'creating-a-test',
-    title: 'Creating and publishing a test',
+    title: 'How to create and publish an online classroom test',
     description: 'Build a test with objective, written and coding questions, choose its schedule and integrity checks, then grade attempts and release results.',
     audience: 'Teachers',
     minutes: 6,
@@ -107,10 +202,10 @@ export const GUIDES: Guide[] = [
       },
       {
         heading: 'Add questions',
-        paragraphs: ['NeuroClass supports multiple choice (one or several answers), true or false, numerical, fill in the blank, short and long written answers, file upload and coding questions. Each question has its own marks and optional negative marks.'],
+        paragraphs: ['Use single- or multiple-choice, true/false, numerical, fill-in-the-blank, written or coding questions. Collect files through a classroom assignment. Each question has its own marks and optional negative marks.'],
         bullets: [
           'Objective questions are marked automatically on the server when the student submits.',
-          'Written and file-upload answers wait for you to grade them.',
+          'Long answers need teacher review. For uploaded reports and diagrams, use classroom assignments; the exam view does not collect files.',
           'Coding questions run the student’s code against sample and hidden test cases in an isolated code-execution service, never on the main server.',
         ],
       },

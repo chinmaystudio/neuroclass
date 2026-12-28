@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { Badge, Button, Card, ClassroomBanner } from '../../components/ui';
 import { SiteFooter } from '../public/PublicLayout';
 import { usePageMeta } from '../public/usePageMeta';
@@ -132,6 +133,14 @@ export const Landing: React.FC<{ onSignIn: () => void; onSignUp: () => void }> =
       </div>
     </section>
 
+    <section aria-labelledby="classroom-guides" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
+      <h2 id="classroom-guides" className="text-section font-semibold text-ink">Plan your next classroom assessment</h2>
+      <ul className="mt-4 grid gap-4 sm:grid-cols-3">
+        <li><Link className="focus-ring font-semibold text-primary underline" to="/help/creating-a-test">Create an online classroom test</Link><p className="mt-1 text-support text-ink-2">Set a schedule, preview questions and choose when to release results.</p></li>
+        <li><Link className="focus-ring font-semibold text-primary underline" to="/help/coding-exams-in-the-browser">Set up a coding exam in the browser IDE</Link><p className="mt-1 text-support text-ink-2">Choose languages, design test cases and review runner results.</p></li>
+        <li><Link className="focus-ring font-semibold text-primary underline" to="/help/choosing-assessment-formats">Compare quiz, written, coding and file formats</Link><p className="mt-1 text-support text-ink-2">Match the response format and grading method to your lesson.</p></li>
+      </ul>
+    </section>
     {/* Call to action */}
     <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
       <ClassroomBanner className="rounded-card px-6 py-10 sm:px-10">
