@@ -1,0 +1,7 @@
+NeuroClass local code preview uses unmodified Pyodide 0.29.3 (MPL-2.0)
+source: https://github.com/pyodide/pyodide/tree/72e3c78d53a32a76e0aca7443ad24e5cae1042d3
+CPython 3.13.2 source: https://github.com/python/cpython/tree/v3.13.2
+QuickJS and QuickJS Emscripten 0.32.0 (MIT)
+source: https://github.com/justjake/quickjs-emscripten
+Bundled QuickJS notices: /local-runner/v1/quickjs-license.txt and /local-runner/v1/quickjs-wasm-license.txt.
+The code in the installable runtime assets is locally hosted and pinned by package-lock.json.

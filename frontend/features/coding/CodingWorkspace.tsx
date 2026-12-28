@@ -7,10 +7,11 @@ import { api, ApiRequestError } from '../lms/api';
 import type { Language, LanguageId, RunResult } from '../lms/types';
 import { cn } from '../../lib/utils';
 import { useConfirm } from '../../components/ui';
+import { runLocalPreview, supportsLocalRun } from './localRunner';
 
 /**
  * One reusable coding workspace for coding exams, coding assignments and
- * teacher test-case checks. Code always runs on the server-side sandbox via
+ * teacher test-case checks. Local previews run in an isolated browser worker.
  * /api/v1/code/run — never in the browser and never in the API process.
  */
 export type CodingWorkspaceProps = {
@@ -58,6 +59,8 @@ export const CodingWorkspace: React.FC<CodingWorkspaceProps> = ({ mode, language
   const [result, setResult] = useState<RunResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [panel, setPanel] = useState<'output' | 'tests'>('output');
+  const runAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => runAbort.current?.abort(), []);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -69,6 +72,8 @@ export const CodingWorkspace: React.FC<CodingWorkspaceProps> = ({ mode, language
   const available = useMemo(() => languages.map((id) => allLanguages.find((l) => l.id === id) ?? { id, label: id, monaco: id, fileName: '', compiled: false, starter: '' } as Language), [languages, allLanguages]);
   const language = value?.language ?? languages[0];
   const meta = available.find((l) => l.id === language);
+  const useLocal = supportsLocalRun(language);
+  const serverCheckAvailable = Boolean(runContext.contextId && (runContext.contextType !== 'teacher_question' || runContext.questionId));
   // The starter template is only displayed; nothing is saved (and the question
   // does not count as answered) until the student actually edits the code.
   const starterFor = (id: LanguageId) => starterCode[id] ?? allLanguages.find((l) => l.id === id)?.starter ?? '';
@@ -116,21 +121,29 @@ export const CodingWorkspace: React.FC<CodingWorkspaceProps> = ({ mode, language
 
   const run = async (runMode: 'custom' | 'samples' | 'all') => {
     if (!source.trim()) { setError('Write some code first.'); return; }
+    if (runAbort.current) return;
+    const controller = new AbortController(); runAbort.current = controller;
     setRunning(runMode);
     setError(null);
+    setResult(null);
     setPanel(runMode === 'custom' ? 'output' : 'tests');
     try {
-      const response = await api.post<RunResult>('code/run', { ...runContext, language, source, stdin: runMode === 'custom' ? stdin : undefined, mode: runMode });
+      const response = useLocal && runMode !== 'all'
+        ? await runLocalPreview(language, source, runMode, stdin, sampleTestCases, controller.signal)
+        : await api.post<RunResult>('code/run', { ...runContext, language, source, stdin: runMode === 'custom' ? stdin : undefined, mode: runMode });
+      if (controller.signal.aborted) return;
       setResult(response);
       applyMarkers(response.compileError || response.run?.compileOutput || (response.run?.status === 'runtime_error' ? response.run.stderr : '') || '');
     } catch (err) {
+      if (controller.signal.aborted) return;
       setResult(null);
-      setError(err instanceof ApiRequestError ? err.message : 'Code could not be run. Please try again.');
+      setError(err instanceof ApiRequestError || (useLocal && err instanceof Error) ? err.message : 'Code could not be run. Please try again.');
     } finally {
-      setRunning(null);
+      if (runAbort.current === controller) { runAbort.current = null; setRunning(null); }
     }
   };
 
+  const cancelLocal = () => { runAbort.current?.abort(); runAbort.current = null; setRunning(null); setError(null); };
   const format = () => editorRef.current?.getAction('editor.action.formatDocument')?.run();
   const canFormat = FORMATTABLE.has(meta?.monaco ?? '');
   const statusTone = (status?: string) => (status === 'ok' ? 'text-success-ink' : status === 'compile_error' ? 'text-warning-ink' : 'text-danger-ink');
@@ -142,7 +155,7 @@ export const CodingWorkspace: React.FC<CodingWorkspaceProps> = ({ mode, language
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 ">
         <Code2 size={16} className="text-primary" aria-hidden />
         <div className="relative">
-          <select aria-label="Programming language" value={language} disabled={readOnly || available.length < 2} onChange={(e) => switchLanguage(e.target.value as LanguageId)} className="appearance-none rounded-lg border border-line bg-surface-2 py-1.5 pl-3 pr-8 text-xs font-bold ">
+          <select aria-label="Programming language" value={language} disabled={readOnly || Boolean(running) || available.length < 2} onChange={(e) => switchLanguage(e.target.value as LanguageId)} className="appearance-none rounded-lg border border-line bg-surface-2 py-1.5 pl-3 pr-8 text-xs font-bold ">
             {available.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
           </select>
           <ChevronDown size={14} className="pointer-events-none absolute right-2 top-2 text-ink-2" aria-hidden />
@@ -152,8 +165,12 @@ export const CodingWorkspace: React.FC<CodingWorkspaceProps> = ({ mode, language
           {saveState && saveState !== 'idle' && <span className={cn('mr-2 text-meta font-bold ', saveState === 'saved' ? 'text-success-ink' : saveState === 'offline' || saveState === 'error' ? 'text-warning-ink' : 'text-ink-2')}>{saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? 'Saved' : saveState === 'offline' ? 'Saved on device' : 'Not saved'}</span>}
           <button type="button" title={canFormat ? 'Format code' : 'Formatting is available for JavaScript and TypeScript'} disabled={!canFormat || readOnly} onClick={format} className="rounded-lg p-2 text-ink-2 hover:bg-surface-2 disabled:opacity-30 " aria-label="Format code"><Wand2 size={15} /></button>
           <button type="button" title="Toggle editor theme" onClick={() => setTheme((t) => (t === 'vs-dark' ? 'light' : 'vs-dark'))} className="rounded-lg p-2 text-ink-2 hover:bg-surface-2 " aria-label="Toggle editor theme">{theme === 'vs-dark' ? <Sun size={15} /> : <Moon size={15} />}</button>
+          {useLocal && running && running !== 'all' && <button type="button" onClick={cancelLocal} className="rounded-lg border border-line px-3 py-1.5 text-meta font-bold">Stop</button>}
           {mode === 'teacher' ? (
-            <button type="button" disabled={Boolean(running)} onClick={() => run('all')} className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-meta font-bold text-on-primary disabled:opacity-50">{running === 'all' ? <Loader2 size={13} className="animate-spin" /> : <FlaskConical size={13} />} Run all tests</button>
+            <>
+              {useLocal && sampleTestCases.length > 0 && <button type="button" disabled={Boolean(running)} onClick={() => run('samples')} className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-meta font-bold disabled:opacity-40">{running === 'samples' ? <Loader2 size={13} className="animate-spin" /> : <FlaskConical size={13} />} Preview cases locally</button>}
+            <button type="button" disabled={Boolean(running) || !serverCheckAvailable} title={serverCheckAvailable ? 'Check saved cases against the trusted server' : 'Save the question before using the trusted server'} onClick={() => run('all')} className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-meta font-bold text-on-primary disabled:opacity-50">{running === 'all' ? <Loader2 size={13} className="animate-spin" /> : <FlaskConical size={13} />} Run all tests on server</button>
+            </>
           ) : (
             <>
               <button type="button" disabled={Boolean(running) || !sampleTestCases.length} onClick={() => run('samples')} className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-meta font-bold disabled:opacity-40 " title={sampleTestCases.length ? 'Run the visible sample tests' : 'No visible sample tests'}>{running === 'samples' ? <Loader2 size={13} className="animate-spin" /> : <FlaskConical size={13} />} Run tests</button>
@@ -162,6 +179,7 @@ export const CodingWorkspace: React.FC<CodingWorkspaceProps> = ({ mode, language
           )}
         </div>
       </div>
+      {useLocal && <div className="border-b border-line bg-surface-2 px-3 py-1.5 text-meta text-ink-2">Local preview: Python and JavaScript run on your device without a compiler API. Preview results are not final grades and use separate local limits; hidden tests are graded by the trusted server.</div>}
       {blockClipboard && <div className="flex items-center gap-2 border-b border-warning/30 bg-warning-bg px-3 py-1.5 text-meta font-semibold text-warning-ink "><ShieldAlert size={13} aria-hidden /> Secure mode: copy, paste and drag-and-drop are disabled in this editor and attempts are logged.</div>}
 
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(240px,1fr)_auto] lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-1">
@@ -233,7 +251,7 @@ export const CodingWorkspace: React.FC<CodingWorkspaceProps> = ({ mode, language
                 ))}
                 {!result?.results && !result?.compileError && (
                   <div className="space-y-2 text-ink-2">
-                    <p>{mode === 'teacher' ? 'Run your reference solution against every test case, hidden ones included.' : 'Run the visible sample tests. Hidden tests are run by the server when you submit.'}</p>
+                    <p>{mode === 'teacher' ? 'Preview your reference solution against the cases you already have permission to view, or check saved cases on the server.' : 'Run the visible sample tests. Hidden tests are run by the server when you submit.'}</p>
                     {sampleTestCases.map((c, i) => <div key={i} className="rounded-lg bg-surface-2 p-2 font-mono text-meta "><div>input: {c.input || '(empty)'}</div><div>expected: {c.expectedOutput}</div></div>)}
                   </div>
                 )}

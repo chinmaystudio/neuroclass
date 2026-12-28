@@ -40,3 +40,8 @@
 
 /404.html
   X-Robots-Tag: noindex, nofollow
+
+# Public static runtime files for the opaque-origin compiler worker.
+/local-runner/v1/*
+  Cache-Control: public, max-age=86400
+  X-Robots-Tag: noindex, nofollow

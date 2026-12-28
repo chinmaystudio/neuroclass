@@ -19,6 +19,12 @@ jobs:
       - run: npm ci
       - name: Type check
         run: npm run lint
+      - name: Install browser for local compiler checks
+        run: npx --no-install playwright-core install --with-deps chromium
+      - name: Local compiler browser tests
+        env:
+          NC_PLAYWRIGHT_CHANNEL: chromium
+        run: npm run test:local-runner
       - name: Production build
         run: npm run build
 

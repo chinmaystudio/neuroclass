@@ -153,7 +153,7 @@ export const QuestionEditor: React.FC<Props> = ({ question: q, index, total, loc
             <Field label="Memory limit (MB)"><input type="number" min={32} max={512} step={32} disabled={locked} value={q.coding.memoryLimitMb} onChange={(e) => set({ coding: { ...q.coding!, memoryLimitMb: Number(e.target.value) } })} className={inputClass} /></Field>
           </div>
           <div className="space-y-2">
-            <p className="text-meta font-bold text-ink-2">Test cases <span className="normal-case tracking-normal text-ink-2">— visible cases are samples students can run; hidden cases are only run by the server after submission</span></p>
+            <p className="text-meta font-bold text-ink-2">Test cases <span className="normal-case tracking-normal text-ink-2">— visible cases are samples students can run; hidden cases are never sent to students and are graded by the server after submission</span></p>
             {q.testCases.map((tc, i) => (
               <div key={i} className="grid gap-2 rounded-card border border-line p-3 md:grid-cols-[1fr_1fr_auto]">
                 <textarea aria-label={`Test ${i + 1} input`} disabled={locked} rows={2} value={tc.input} onChange={(e) => set({ testCases: q.testCases.map((t, j) => (j === i ? { ...t, input: e.target.value } : t)) })} placeholder="stdin" className={cn(inputClass, 'font-mono text-xs')} />
@@ -167,15 +167,15 @@ export const QuestionEditor: React.FC<Props> = ({ question: q, index, total, loc
             ))}
             {!locked && q.testCases.length < 50 && <Button size="sm" variant="ghost" icon={<Plus size={13} />} onClick={() => set({ testCases: [...q.testCases, { input: '', expectedOutput: '', isHidden: true, weight: 1 }] })}>Add test case</Button>}
           </div>
-          {testId && q.id && (
+          {q.coding.languages.length > 0 && (
             <div>
               <Button size="sm" variant="secondary" onClick={() => setShowReference((v) => !v)}>{showReference ? 'Hide' : 'Check test cases with a reference solution'}</Button>
               {showReference && (
                 <div className="mt-3 h-[480px]">
                   <Suspense fallback={<p className="text-xs text-ink-2">Loading editor…</p>}>
-                    <CodingWorkspace mode="teacher" languages={q.coding.languages} value={reference} onChange={setReference} runContext={{ contextType: 'teacher_question', contextId: testId, questionId: q.id }} />
+                    <CodingWorkspace mode="teacher" languages={q.coding.languages} value={reference} onChange={setReference} sampleTestCases={q.testCases.map(tc => ({ input: tc.input, expectedOutput: tc.expectedOutput }))} runContext={{ contextType: 'teacher_question', contextId: testId ?? '', questionId: q.id }} />
                   </Suspense>
-                  <p className="mt-1 text-meta text-ink-2">Runs against the saved test cases. Save the test first after editing cases.</p>
+                  <p className="mt-1 text-meta text-ink-2">Local preview checks the cases currently in this editor. The trusted server check uses saved cases; save changes before running it.</p>
                 </div>
               )}
             </div>

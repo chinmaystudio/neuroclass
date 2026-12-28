@@ -21,3 +21,5 @@ __pycache__/
 .pytest_cache/
 .venv/
 scripts/ui-audit/shots/
+# Generated pinned local IDE runtime assets
+/public/local-runner/
