@@ -19,6 +19,8 @@ jobs:
       - run: npm ci
       - name: Type check
         run: npm run lint
+      - name: Verify pinned vision runtime
+        run: node scripts/verify-vision-runtime.mjs
       - name: Install browser for local compiler checks
         run: npx --no-install playwright-core install --with-deps chromium
       - name: Local compiler browser tests
