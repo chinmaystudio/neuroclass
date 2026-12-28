@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'vite';
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)(process.env.NC_PLAYWRIGHT_PATH || 'playwright-core');
+process.env.VITE_SUPABASE_URL = 'https://auth-fixture.invalid';
+process.env.VITE_SUPABASE_PUBLISHABLE_KEY = 'synthetic-public';
+process.env.VITE_API_URL = 'https://backend-fixture.invalid';
+const server = await createServer({ mode: 'test', server: { host: '127.0.0.1', port: 0, hmr: false }, logLevel: 'error' });
+let browser;
+try {
+  await server.listen();
+  const base='http://127.0.0.1:'+server.httpServer.address().port;
+  browser=await chromium.launch({ channel:process.env.NC_PLAYWRIGHT_CHANNEL||'chrome',headless:true });
+  const context=await browser.newContext();
+  await context.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
+  const page=await context.newPage();
+  const graph=()=>page.locator('#neuroclass-public-structured-data').textContent().then(JSON.parse);
+  const canonical=()=>page.locator('link[rel="canonical"]').getAttribute('href');
+  await page.goto(base+'/');
+  await page.getByRole('heading',{level:1,name:/NeuroClass/}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('#neuroclass-public-structured-data')?.textContent?.includes('WebApplication'));
+  const initial=await graph();
+  const website=initial['@graph'].find(x=>x['@type']==='WebSite');
+  assert(website.name==='NeuroClass');
+  const host=new URL(website.url).origin;
+  assert.equal(await canonical(),host+'/');
+  await page.getByRole('link',{name:'Use an AI-assisted classroom',exact:true}).click();
+  await page.getByRole('heading',{level:1,name:'AI-assisted classroom management with NeuroClass'}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('link[rel="canonical"]')?.href.endsWith('/help/agentic-classroom'));
+  const next=await graph();
+  assert(next['@graph'].some(x=>x['@type']==='BreadcrumbList'));
+  assert(!next['@graph'].some(x=>x['@type']==='WebApplication'));
+  await page.getByRole('link',{name:'Connect AI tools to NeuroClass (MCP)',exact:true}).click();
+  await page.getByRole('heading',{level:1,name:'Connect AI tools to NeuroClass (MCP)'}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('link[rel="canonical"]')?.href.endsWith('/help/mcp-integration'));
+  assert.equal((await graph())['@graph'].find(x=>x['@type']==='WebPage').url,host+'/help/mcp-integration');
+  await page.goto(base+'/noindex-discovery-fixture');
+  await page.getByRole('heading',{level:1,name:'Page not found'}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('meta[name="robots"]')?.content.includes('noindex'));
+  assert.equal(await page.locator('#neuroclass-public-structured-data').count(),0);
+  assert.equal(await page.locator('link[rel="canonical"]').count(),0);
+  console.log('Public browser navigation updates canonical, page entity graph and guide breadcrumbs; missing page does not inherit public SEO.');
+} finally {
+  if (browser) await browser.close();
+  await server.close();
+}

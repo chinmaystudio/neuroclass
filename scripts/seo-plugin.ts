@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { buildSync } from 'esbuild';
 import type { Plugin } from 'vite';
 import { PUBLIC_ROUTES } from '../frontend/features/public/content';
+import { publicStructuredData } from '../frontend/features/public/structuredData';
 
 const esc = (s: string) => s.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const structured = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
@@ -53,6 +54,7 @@ export function seoPlugin(env: Record<string, string>): Plugin {
       for (const r of PUBLIC_ROUTES) {
         const url = site + r.path;
         const title = r.title.startsWith('NeuroClass') ? r.title : r.title + ' | NeuroClass';
+        const graph = publicStructuredData(site, r.path, env.VITE_SITE_OPERATOR);
         const head = [
           '<title>' + esc(title) + '</title>',
           '<meta name="description" content="' + esc(r.description) + '">',
@@ -68,7 +70,7 @@ export function seoPlugin(env: Record<string, string>): Plugin {
           '<meta name="twitter:card" content="summary">',
           gsv ? '<meta name="google-site-verification" content="' + esc(gsv) + '">' : '',
           client ? '<meta name="google-adsense-account" content="' + esc(client) + '">' : '',
-          r.path === '/' ? '<script type="application/ld+json">' + structured({'@context':'https://schema.org','@type':'WebSite',name:'NeuroClass',url:site+'/'}) + '</script>' : '',
+          graph ? '<script id="neuroclass-public-structured-data" type="application/ld+json">' + structured(graph) + '</script>' : '',
         ].filter(Boolean).join('\n    ');
         const markup = render(r.path);
         if (!markup.includes('<h1')) throw new Error('Missing public page content at '+r.path);
@@ -81,7 +83,13 @@ export function seoPlugin(env: Record<string, string>): Plugin {
       emit('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+PUBLIC_ROUTES.map(r => '  <url><loc>'+esc(site+r.path)+'</loc></url>').join('\n')+'\n</urlset>\n');
       // A robots disallow would prevent Google from observing a portal's
       // noindex. Authorization protects the real records, not crawler rules.
+      // Public content is crawlable for search and agent discovery. Hold
+      // private routes with authorization and explicit noindex, not robots.
+      // No provider-specific model-training preference is implied by this build.
       emit('robots.txt', 'User-agent: *\nAllow: /\n\nSitemap: '+site+'/sitemap.xml\n');
+      // Optional human-readable documentation index; Google Search does not
+      // require or use llms.txt as a ranking signal. No private route or token.
+      emit('llms.txt', '# NeuroClass\n\n> NeuroClass is a classroom learning management web application for teachers and students.\n\nThis is an index to public product information. Classroom tools require sign-in and role permissions. Python and JavaScript local previews are not authoritative grades. Automatic hidden-case grading and other execution languages depend on an available configured trusted runner.\n\n## Product and documentation\n\n' + PUBLIC_ROUTES.map(r => '- [' + r.title + '](' + site + r.path + '): ' + r.description).join('\n') + '\n');
       if (client && /^ca-pub-\d{10,20}$/.test(client)) emit('ads.txt', 'google.com, '+client.slice(3)+', DIRECT, f08c47fec0942fa0\n');
     },
   };

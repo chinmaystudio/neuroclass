@@ -14,7 +14,7 @@ export const SITE = {
   /** Shown on the Contact and legal pages when set. */
   contactEmail: clean(env.VITE_CONTACT_EMAIL),
   /** Operator name shown in the legal pages. */
-  operator: clean(env.VITE_SITE_OPERATOR) ?? 'the NeuroClass team',
+  operator: clean(env.VITE_SITE_OPERATOR) ?? 'NeuroClass team',
   /** AdSense publisher client id (ca-pub-…) and display slot. Ads stay off until both are set. */
   adsenseClient: clean(env.VITE_ADSENSE_CLIENT),
   adsenseSlot: clean(env.VITE_ADSENSE_SLOT),

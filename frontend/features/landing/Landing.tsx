@@ -7,17 +7,17 @@ import { PUBLIC_ROUTES } from '../public/content';
 import { BookOpen, ClipboardList, Code2, LayoutDashboard, MessageCircle, ShieldCheck, UserCheck, Users } from '../../components/ui/icons-compat';
 
 const FEATURES = [
-  { icon: <Users size={22} />, title: 'Classrooms with a join code', body: 'Create a class, share its code, and every student who joins is on your roster. Tests, assignments and materials stay inside that class.' },
-  { icon: <ClipboardList size={22} />, title: 'Tests that grade themselves', body: 'Multiple choice, numerical, written, coding and file-upload questions on a server-controlled timer. Objective answers are marked automatically; you grade the rest and release results when you’re ready.' },
-  { icon: <ShieldCheck size={22} />, title: 'Proctoring for teacher review', body: 'The device estimates face presence and gaze. For an identity check, a photo is sent for matching. Proctoring signals help a teacher review an attempt; they are not proof of misconduct.' },
-  { icon: <UserCheck size={22} />, title: 'Verified attendance', body: 'Open a session and students confirm from their own phones: inside the classroom area, signed in, and matched to their Face ID.' },
-  { icon: <Code2 size={22} />, title: 'Coding exams and assignments', body: 'A built-in editor in 13 languages with sample and hidden test cases. Student code is never run on the main server.' },
-  { icon: <MessageCircle size={22} />, title: 'A class assistant that cites its sources', body: 'Students ask questions and get answers drawn only from the materials you added to that class, with a note when they don’t cover it.' },
+  { icon: <Users size={22} />, title: 'Classrooms with a join code', body: 'Create a class, share its code and manage the roster, tests, assignments and learning materials in that class.', path: '/help/getting-started-teachers' },
+  { icon: <ClipboardList size={22} />, title: 'Online tests and teacher review', body: 'Create multiple-choice, numerical, written and coding questions on a server-controlled timer. Objective answers are marked automatically; written work and inconclusive coding evaluations need teacher review.', path: '/help/creating-a-test' },
+  { icon: <ShieldCheck size={22} />, title: 'Proctoring for teacher review', body: 'The device estimates face presence and gaze. Identity checks use a photo for matching. These signals help a teacher review an attempt; they are not proof of misconduct.', path: '/help/how-proctoring-works' },
+  { icon: <UserCheck size={22} />, title: 'Verified attendance', body: 'Open a session and have students confirm from their own devices using sign-in, location and Face ID.', path: '/help/verified-attendance' },
+  { icon: <Code2 size={22} />, title: 'Browser coding IDE and assignments', body: 'Edit code and preview Python or JavaScript locally. Other execution languages and automatic hidden-case grading require an available trusted runner.', path: '/help/coding-exams-in-the-browser' },
+  { icon: <MessageCircle size={22} />, title: 'AI tutor with classroom materials', body: 'Ask questions about teacher-provided materials and review the source references.', path: '/help/agentic-classroom' },
 ];
 
 const STEPS = [
   { title: 'Create a classroom', body: 'Name it and share the class code with your students.' },
-  { title: 'Students join and register Face ID', body: 'Once, from their own device. It’s used for attendance and proctored tests.' },
+  { title: 'Students join their class', body: 'Students enter the join code. Face ID is needed only for verified attendance or exams with identity checks.' },
   { title: 'Publish tests and assignments', body: 'Schedule them, choose the checks you want, and follow live tests as they happen.' },
   { title: 'Review, grade and release', body: 'See scores and question performance, grade written answers, and release results.' },
 ];
@@ -31,10 +31,10 @@ export const Landing: React.FC<{ onSignIn: () => void; onSignUp: () => void }> =
       <div>
         <Badge tone="primary">For teachers and students</Badge>
         <h1 className="mt-4 text-[2.5rem] font-semibold leading-[1.15] tracking-tight text-ink sm:text-[3rem]">
-          Run your classroom, tests and attendance in one place
+          NeuroClass: your AI-assisted classroom, tests and coding IDE
         </h1>
         <p className="mt-4 max-w-xl text-[1.0625rem] leading-7 text-ink-2">
-          NeuroClass is a learning management system for teachers and students. Manage assignments, online exams, coding exercises and attendance, and use an AI tutor with classroom materials.
+          NeuroClass is a classroom learning management web app for teachers and students. Manage assignments, online exams, a browser coding IDE and attendance; use an AI tutor with classroom materials or connect compatible AI clients through Model Context Protocol (MCP).
         </p>
         <div className="mt-8 flex flex-wrap gap-3">
           <Button size="lg" onClick={onSignUp}>Create an account</Button>
@@ -79,14 +79,14 @@ export const Landing: React.FC<{ onSignIn: () => void; onSignUp: () => void }> =
     <section id="features" aria-labelledby="features-heading" className="border-t border-line bg-surface">
       <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
         <h2 id="features-heading" className="text-[1.75rem] font-semibold leading-9 text-ink">Everything a class needs</h2>
-        <p className="mt-2 max-w-2xl text-body text-ink-2">Each part works on its own and together, without extra tools.</p>
+        <p className="mt-2 max-w-2xl text-body text-ink-2">The classroom tools work together; AI and remote execution capabilities depend on configuration and availability.</p>
         <ul className="mt-10 grid gap-4 sm:grid-cols-2">
           {FEATURES.map((f) => (
             <li key={f.title}>
               <Card variant="flat" className="flex h-full gap-4">
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-card bg-primary-light text-primary-dark">{f.icon}</span>
                 <div className="min-w-0">
-                  <h3 className="text-card text-ink">{f.title}</h3>
+                  <h3 className="text-card text-ink"><Link className="focus-ring hover:text-primary hover:underline" to={f.path}>{f.title}</Link></h3>
                   <p className="mt-1 text-support text-ink-2">{f.body}</p>
                 </div>
               </Card>
@@ -135,8 +135,11 @@ export const Landing: React.FC<{ onSignIn: () => void; onSignUp: () => void }> =
     </section>
 
     <section aria-labelledby="classroom-guides" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
-      <h2 id="classroom-guides" className="text-section font-semibold text-ink">Plan your next classroom assessment</h2>
+      <h2 id="classroom-guides" className="text-section font-semibold text-ink">Explore NeuroClass classroom workflows</h2>
       <ul className="mt-4 grid gap-4 sm:grid-cols-3">
+        <li><Link className="focus-ring font-semibold text-primary underline" to="/help/agentic-classroom">Use an AI-assisted classroom</Link><p className="mt-1 text-support text-ink-2">Combine class materials, cited tutoring and teacher-directed workflows.</p></li>
+        <li><Link className="focus-ring font-semibold text-primary underline" to="/help/mcp-integration">Connect compatible AI clients through MCP</Link><p className="mt-1 text-support text-ink-2">Use documented role-scoped tools with a personal access token.</p></li>
+        <li><Link className="focus-ring font-semibold text-primary underline" to="/help/classroom-assignments">Create and submit assignments</Link><p className="mt-1 text-support text-ink-2">Manage due dates, text, files, documents or code.</p></li>
         <li><Link className="focus-ring font-semibold text-primary underline" to="/help/creating-a-test">Create an online classroom test</Link><p className="mt-1 text-support text-ink-2">Set a schedule, preview questions and choose when to release results.</p></li>
         <li><Link className="focus-ring font-semibold text-primary underline" to="/help/coding-exams-in-the-browser">Set up a coding exam in the browser IDE</Link><p className="mt-1 text-support text-ink-2">Choose languages, design test cases and review runner results.</p></li>
         <li><Link className="focus-ring font-semibold text-primary underline" to="/help/choosing-assessment-formats">Compare quiz, written, coding and file formats</Link><p className="mt-1 text-support text-ink-2">Match the response format and grading method to your lesson.</p></li>

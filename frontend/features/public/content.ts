@@ -8,6 +8,87 @@ export type Section = { heading: string; paragraphs?: string[]; steps?: string[]
 export type Guide = { slug: string; title: string; description: string; audience: 'Teachers' | 'Students' | 'Everyone'; minutes: number; sections: Section[] };
 
 export const GUIDES: Guide[] = [
+  {
+    slug: 'agentic-classroom',
+    title: 'AI-assisted classroom management with NeuroClass',
+    description: 'Understand the NeuroClass agentic classroom workflow: class materials, cited AI tutoring, teacher-managed assessments and role-scoped MCP connections.',
+    audience: 'Everyone',
+    minutes: 5,
+    sections: [
+      {
+        heading: 'What is an agentic classroom?',
+        paragraphs: [
+          'In NeuroClass, an agentic classroom means a teacher-managed digital class where an AI assistant can help with suitable tasks. A classroom has its own join code, roster, tests, assignments, attendance and teacher-provided learning materials. It is not an autonomous teacher or a school administration system.',
+          'NeuroClass is the web application described on the official About page. Teachers and students sign in separately, and the classroom role determines which records and actions they can access.'
+        ]
+      },
+      {
+        heading: 'Use classroom materials with the AI tutor',
+        steps: [
+          'Create a classroom and share its join code with students.',
+          'Upload relevant class notes or learning materials. Check that the uploaded content is available in the class before asking questions about it.',
+          'Ask the classroom assistant a specific question about those materials. Review its answer and source references against the original document.',
+          'If the materials do not cover the question, ask the teacher for clarification or additional reading.'
+        ]
+      },
+      {
+        heading: 'Connect a compatible AI agent through MCP',
+        paragraphs: [
+          'The Model Context Protocol integration lets a compatible client call listed classroom tools using a personal access token. Teachers can manage tests, assignments and results; students can join a class and look up their own work and released results.',
+          'An agent does not gain administrator rights. Tools still require valid authentication, role permissions and classroom access. Revoke tokens that are no longer needed. Read the MCP integration guide for client setup and the exact tool list.'
+        ]
+      },
+      {
+        heading: 'Decisions remain with people',
+        bullets: [
+          'Check AI answers for accuracy and confirm that a cited passage supports them.',
+          'Review questions, assignments and grades before publishing; an AI agent acting through a teacher token can make changes, so do not grant tokens casually.',
+          'Proctoring signals and face matches can be wrong. A teacher reviews the evidence and can consider corrections or appeals.'
+        ]
+      },
+      {
+        heading: 'When this workflow is useful',
+        paragraphs: ['For a programming class, use the materials tutor for explanations, a due-date assignment for practice, and a timed browser coding exam for assessment. Use the MCP integration only when your chosen client supports its transport and authentication.']
+      }
+    ]
+  },
+  {
+    slug: 'classroom-assignments',
+    title: 'Create and submit classroom assignments',
+    description: 'Use NeuroClass assignments for text, file, document, coding or mixed submissions, with due dates, feedback and teacher review.',
+    audience: 'Everyone',
+    minutes: 5,
+    sections: [
+      {
+        heading: 'Assignment or timed test?',
+        paragraphs: ['An assignment is work that students complete and submit against instructions and a due date. A test is a scheduled exam with a server-controlled timer. Use an assignment for reports, diagrams, source code and multi-day lab work; use a test for a timed assessment.']
+      },
+      {
+        heading: 'For teachers: set the submission format',
+        steps: [
+          'Open the classroom Assignments tab and create an assignment. Write the instructions, date and maximum marks.',
+          'Choose text, file, document, coding or mixed submission. For uploads, set accepted file types, file size and number limits. For coding, choose languages and add test cases where appropriate.',
+          'Decide the resubmission and late-work policy. Publish when the instructions are ready, then check a practice submission.'
+        ]
+      },
+      {
+        heading: 'For students: submit work',
+        steps: [
+          'Open the assignment in the enrolled classroom and check the requirements and due date.',
+          'Enter the text or code, or add the accepted files. Use allowed resubmission only if the teacher enabled it.',
+          'Confirm that the submitted work appears in your assignment view. If your connection failed, reconnect and check the status before attempting again.'
+        ]
+      },
+      {
+        heading: 'Review code and give feedback',
+        paragraphs: [
+          'The browser IDE supports editing and sample previews for Python and JavaScript. Other languages and automatic hidden-case evaluation depend on an available configured trusted runner. A successful sample run does not establish that every hidden case passes.',
+          'Use the submissions view to inspect work, enter grades and provide feedback. A runner failure is not evidence of an incorrect solution. Keep unresolved grading for teacher review.'
+        ]
+      }
+    ]
+  },
+
 {
   slug: 'coding-exams-in-the-browser',
   title: "Set up a coding exam with the browser IDE",
@@ -18,7 +99,7 @@ export const GUIDES: Guide[] = [
     {
       heading: "Decide whether this should be a timed exam",
       paragraphs: [
-        "Use a coding exam when you need a timed attempt and executable cases. For a multi-day lab or work that needs a report, use a classroom assignment instead. The browser editor and the code runner are separate: students can edit code in the browser, but a configured execution provider is needed to run it."
+        "Use a coding exam when you need a timed attempt and executable cases. For a multi-day lab or work that needs a report, use a classroom assignment instead. The browser editor supports local sample and custom-input previews for Python and JavaScript. Other languages and authoritative hidden-case evaluation require an available configured trusted runner. Local preview output is not an official grade."
       ]
     },
     {
@@ -106,17 +187,17 @@ export const GUIDES: Guide[] = [
   {
     slug: 'mcp-integration',
     title: 'Connect AI tools to NeuroClass (MCP)',
-    description: 'Let Claude, ChatGPT, Cursor and other AI clients run NeuroClass through the Model Context Protocol.',
+    description: 'Connect a compatible AI client to NeuroClass through the Model Context Protocol using role-scoped tools and a personal access token.',
     audience: 'Everyone',
     minutes: 4,
     sections: [
       {
         heading: 'What this is',
-        paragraphs: ['NeuroClass has a built-in MCP server. Any MCP-capable AI client, from Claude Desktop to ChatGPT’s connectors and Cursor, can call it with a personal access token. The AI then does what you can do in the app: for teachers, create classrooms, publish tests, grade attempts, release results; for students, join a class, list your tests and read released results.'],
+        paragraphs: ['NeuroClass has a built-in Model Context Protocol (MCP) server. A compatible AI client that supports Streamable HTTP and Bearer authentication can connect using a personal access token. Client compatibility and custom-connector access vary by plan and configuration. A teacher can manage classrooms, tests, assignments and grading; a student can join a class and access their own tests, submissions and released results.'],
         bullets: [
           'The token inherits your role. A teacher token acts as a teacher; a student token acts as a student.',
-          'The AI never gets more than your account can do. The same database rules and permission checks apply.',
-          'You can revoke a token at any time. Revoked access is rejected.',
+          'The MCP tools remain limited by the signed-in account role and classroom permissions. Only the documented tool actions are available.',
+          'You can revoke a token from Integrations. Allow a short period for a cached authorization to expire.',
         ],
       },
       {
@@ -129,7 +210,7 @@ export const GUIDES: Guide[] = [
       },
       {
         heading: 'Add it to your AI client',
-        paragraphs: ['The Integrations page shows copy-paste ready snippets for Claude Desktop, ChatGPT and Cursor, with your endpoint pre-filled. Replace the placeholder with your token.'],
+        paragraphs: ['The Integrations page provides setup snippets for Claude Desktop, ChatGPT and Cursor. Check whether your client supports the required Streamable HTTP transport and Bearer-token authentication; custom connector availability can depend on the client plan. Replace the placeholder locally with your token. Never publish the token.'],
       },
       {
         heading: 'Tools available',
@@ -144,7 +225,7 @@ export const GUIDES: Guide[] = [
         bullets: [
           'Treat the token like a password. Don’t paste it into a public chat or commit it to source control.',
           'Use one token per client so you can revoke a lost device without affecting the others.',
-          'Everything an AI client does through MCP shows up in the audit log and in your usual screens.',
+          'Review any agent-made changes in your normal NeuroClass screens. Confirm publishing, grading and other consequential actions before asking a client to run them.',
         ],
       },
     ],
@@ -206,7 +287,7 @@ export const GUIDES: Guide[] = [
         bullets: [
           'Objective questions are marked automatically on the server when the student submits.',
           'Long answers need teacher review. For uploaded reports and diagrams, use classroom assignments; the exam view does not collect files.',
-          'Coding questions run the student’s code against sample and hidden test cases in an isolated code-execution service, never on the main server.',
+          'Coding questions use a browser IDE for editing and Python or JavaScript local previews. Automatic hidden-case evaluation requires an available trusted runner; student preview output is not trusted as a grade.',
         ],
       },
       {
@@ -308,7 +389,7 @@ export const GUIDES: Guide[] = [
   {
     slug: 'getting-started-students',
     title: 'Getting started as a student',
-    description: 'Join a class with a code, register Face ID, take tests, submit assignments and find your results.',
+    description: 'Join a class with a code, set up Face ID when needed, take tests, submit assignments and find your results.',
     audience: 'Students',
     minutes: 4,
     sections: [
@@ -317,7 +398,7 @@ export const GUIDES: Guide[] = [
         steps: [
           'Create a student account, or sign in.',
           'Choose Join a class and enter the code your teacher gave you.',
-          'Follow the steps to register Face ID. You only do this once; it applies to every class.',
+          'Register Face ID if you need verified attendance or an exam with identity checks. Ordinary classroom access does not require Face ID.',
         ],
       },
       {
@@ -346,11 +427,11 @@ export const GUIDES: Guide[] = [
 export type PublicRoute = { path: string; title: string; description: string; changefreq: 'weekly' | 'monthly' | 'yearly'; priority: number };
 
 export const PUBLIC_ROUTES: PublicRoute[] = [
-  { path: '/', title: 'NeuroClass: classroom and learning management system', description: 'Manage classrooms, online tests, coding assignments, attendance and AI-assisted learning materials for teachers and students with NeuroClass.', changefreq: 'weekly', priority: 1 },
+  { path: '/', title: 'NeuroClass: AI-assisted classroom, online tests and coding assignments', description: 'NeuroClass is a classroom learning management web app for teachers and students with online tests, a browser coding IDE, assignments, attendance, AI tutoring and role-scoped MCP tools.', changefreq: 'weekly', priority: 1 },
   { path: '/download', title: 'Download the NeuroClass mobile app', description: 'Check official NeuroClass app availability for Android and iPhone, or use the classroom website on your phone.', changefreq: 'monthly', priority: 0.7 },
   { path: '/help', title: 'Help and guides', description: 'Step-by-step guides for teachers and students: classrooms, tests, proctoring, attendance and results.', changefreq: 'monthly', priority: 0.8 },
   ...GUIDES.map((g) => ({ path: `/help/${g.slug}`, title: g.title, description: g.description, changefreq: 'monthly' as const, priority: 0.7 })),
-  { path: '/about', title: 'About NeuroClass', description: 'Why NeuroClass exists, what it does, and the principles behind its proctoring and attendance features.', changefreq: 'monthly', priority: 0.6 },
+  { path: '/about', title: 'About NeuroClass', description: 'Learn what NeuroClass is, who it is for, its AI-assisted classroom and coding assessment workflows, and how role permissions and teacher review work.', changefreq: 'monthly', priority: 0.6 },
   { path: '/contact', title: 'Contact', description: 'How to reach the NeuroClass team for support, privacy requests and feedback.', changefreq: 'yearly', priority: 0.5 },
   { path: '/privacy', title: 'Privacy policy', description: 'What NeuroClass collects, why, who processes it, how long it is kept, cookies and advertising, and your choices.', changefreq: 'yearly', priority: 0.4 },
   { path: '/terms', title: 'Terms of service', description: 'The terms for using NeuroClass as a teacher or student.', changefreq: 'yearly', priority: 0.4 },

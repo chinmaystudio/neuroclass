@@ -34,7 +34,10 @@ export const GuidePage: React.FC = () => {
   usePageMeta(guide ? { title: guide.title, description: guide.description, path: `/help/${guide.slug}`, type: 'article' } : { title: 'Page not found', noindex: true });
   if (!guide) return <NotFoundPage />;
   const related: Record<string, string[]> = {
-    'creating-a-test': ['choosing-assessment-formats','coding-exams-in-the-browser','how-proctoring-works'],
+    'agentic-classroom': ['mcp-integration','classroom-assignments','getting-started-teachers'],
+    'classroom-assignments': ['choosing-assessment-formats','coding-exams-in-the-browser','getting-started-students'],
+    'mcp-integration': ['agentic-classroom','getting-started-teachers','creating-a-test'],
+    'creating-a-test': ['choosing-assessment-formats','coding-exams-in-the-browser','classroom-assignments'],
     'coding-exams-in-the-browser': ['creating-a-test','choosing-assessment-formats','getting-started-students'],
     'choosing-assessment-formats': ['creating-a-test','coding-exams-in-the-browser','getting-started-teachers'],
     'getting-started-teachers': ['creating-a-test','choosing-assessment-formats','verified-attendance'],

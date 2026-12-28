@@ -1,5 +1,6 @@
 import React from 'react';
 import { SITE } from '../../config/site';
+import { publicStructuredData } from './structuredData';
 
 type Meta = { title: string; description?: string; path?: string; noindex?: boolean; type?: 'website' | 'article' };
 
@@ -30,5 +31,13 @@ export function usePageMeta({ title, description = SITE.description, path, noind
     setMeta('property', 'og:description', description);
     setMeta('property', 'og:type', type);
     setMeta('property', 'og:url', url);
+    const graph = !noindex && path !== undefined ? publicStructuredData(SITE.url, path, SITE.operator) : null;
+    const id = 'neuroclass-public-structured-data';
+    let tag = document.getElementById(id) as HTMLScriptElement | null;
+    if (!graph) tag?.remove();
+    else {
+      if (!tag) { tag = document.createElement('script'); tag.id = id; tag.type = 'application/ld+json'; document.head.appendChild(tag); }
+      tag.textContent = JSON.stringify(graph);
+    }
   }, [title, description, path, noindex, type]);
 }

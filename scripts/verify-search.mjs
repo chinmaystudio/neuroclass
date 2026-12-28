@@ -21,6 +21,7 @@ assert(!xml.includes('<lastmod>'), 'do not stamp unchanged pages with build time
 assert(file('robots.txt').includes('Sitemap: '+host+'/sitemap.xml'), 'robots sitemap mismatch');
 const canon = html => html.match(/<link rel="canonical" href="([^"]+)"/i)?.[1];
 const verified = new Set();
+const publicGraph = html => JSON.parse(html.match(/<script id="neuroclass-public-structured-data" type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1] || 'null');
 const checkPage = (html,u) => {
   assert.equal(canon(html),u.href, 'canonical mismatch for '+u);
   assert.equal([...html.matchAll(/<h1(?:\s|>)/gi)].length,1, 'expected one server-rendered h1 at '+u);
@@ -28,7 +29,13 @@ const checkPage = (html,u) => {
   assert(html.includes('name="description"') && /<title>[^<]+<\/title>/.test(html),'missing head: '+u);
   assert(/<a[^>]+href="\/[^"]*"/.test(html),'missing crawlable internal links at '+u);
   assert(!html.includes('<div id="root"></div>'),'empty root: '+u);
-  if (u.pathname.startsWith('/help/')) assert((html.match(/<h2(?:\s|>)/g)||[]).length>=2,'incomplete guide '+u);
+  const schema=publicGraph(html); assert(schema && schema['@context']==='https://schema.org','missing public entity graph: '+u);
+  const page=schema['@graph'].find(x=>x['@type']==='WebPage'); assert.equal(page.url,u.href);
+  if (u.pathname.startsWith('/help/')) {
+    assert((html.match(/<h2(?:\s|>)/g)||[]).length>=2,'incomplete guide '+u);
+    const breadcrumb=schema['@graph'].find(x=>x['@type']==='BreadcrumbList');
+    assert.deepEqual(breadcrumb.itemListElement.map(x=>x.item),[host+'/help',u.href]);
+  }
 };
 for (const u of locs) {
   assert.equal(u.protocol,'https:'); assert.equal(u.origin,host); assert(!u.search && !u.hash);
@@ -36,12 +43,22 @@ for (const u of locs) {
   const title=html.match(/<title>([^<]+)<\/title>/)[1]; assert(!verified.has(title),'duplicate page title '+title); verified.add(title);
   for (const [,asset] of html.matchAll(/(?:href|src)="(\/assets\/[^"?#]+)"/g)) assert(existsSync(join(root,asset.slice(1))),'missing build asset '+asset);
 }
+const home=publicGraph(file('index.html'))['@graph'];
+for(const type of ['WebPage','WebSite','WebApplication','Organization']) assert.equal(home.filter(x=>x['@type']===type).length,1,'missing/duplicate '+type);
+const app=home.find(x=>x['@type']==='WebApplication'); assert.equal(app.name,'NeuroClass'); assert.equal(app.url,host+'/');
+assert(!('aggregateRating' in app) && !('offers' in app),'do not invent software ratings or prices');
+const llms=file('llms.txt');
+const llmsLinks=[...llms.matchAll(/\]\((https:\/\/[^)]+)\):/g)].map(m=>m[1]);
+assert.deepEqual(new Set(llmsLinks),new Set(locs.map(u=>u.href)),'documentation index mismatches sitemap');
+assert(!llms.includes('nc_live_'),'credentials cannot appear in llms.txt');
+for(const slug of ['agentic-classroom','classroom-assignments','mcp-integration','coding-exams-in-the-browser','creating-a-test']) assert(file('index.html').includes('href="/help/'+slug+'"'),'missing homepage feature link: '+slug);
+assert(!publicGraph(file('portal.html')) && !publicGraph(file('404.html')),'no entity schema in private/missing pages');
 assert(/noindex/.test(file('portal.html')) && !canon(file('portal.html')),'portal must not inherit homepage SEO');
 assert(/noindex/.test(file('404.html')) && !canon(file('404.html')),'404 must not inherit homepage SEO');
 const redirect=file('_redirects');
 assert(!/^\/\*\s.*\s200/m.test(redirect),'wildcard soft 404');
 for (const path of ['/teacher','/teacher/*','/student','/student/*','/auth/callback','/attendance/mobile-handoff','/attendance/teacher','/attendance/student','/ui-kit']) assert(redirect.includes(path+' /portal 200'),'private route lost: '+path);
-console.log(allowed.size+' public pages passed raw-HTML, canonical, metadata, sitemap, internal-link and asset checks; private and missing-page shells passed.');
+console.log(allowed.size+' public pages passed raw HTML, canonical, metadata, sitemap, entity graph, llms.txt, links and assets; private and missing-page shells passed.');
 if (process.env.SEARCH_CHECK_ORIGIN) {
   const origin=new URL(process.env.SEARCH_CHECK_ORIGIN).origin;
   const get=p=>fetch(new URL(p,origin),{signal:AbortSignal.timeout(15000),redirect:'manual'});
@@ -52,6 +69,7 @@ if (process.env.SEARCH_CHECK_ORIGIN) {
   }
   const robots=await get('/robots.txt'); assert.equal(robots.status,200); assert((await robots.text()).includes('Sitemap: '+host+'/sitemap.xml'));
   const map=await get('/sitemap.xml'); assert.equal(map.status,200); assert.equal((await map.text()).trim(),xml.trim());
+  const index=await get('/llms.txt'); assert.equal(index.status,200); assert.equal((await index.text()).trim(),llms.trim());
   for(const p of ['/teacher','/teacher/integrations','/student/tests','/auth/callback','/attendance/mobile-handoff','/ui-kit']) {
     const res=await get(p);assert.equal(res.status,200,'private router broken: '+p);assert(/noindex/i.test(await res.text()),'missing private noindex: '+p);
   }
