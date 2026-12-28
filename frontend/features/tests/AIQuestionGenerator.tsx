@@ -5,6 +5,7 @@ import type { EditableQuestion } from '../lms/types';
 import { Button, ErrorNote, Field, inputClass, Modal } from '../lms/ui';
 import { blankQuestion } from './QuestionEditor';
 import { SafetyReportLink } from '../public/SafetyReportLink';
+import { generatedOptions } from './generatedOptions';
 
 /**
  * AI-generated questions are CANDIDATES. Nothing is added to the test until the
@@ -15,14 +16,13 @@ type Generated = { text?: string; question?: string; type?: string; marks?: numb
 
 function toEditable(g: Generated): EditableQuestion {
   const prompt = String(g.text ?? g.question ?? '').trim();
-  const options = Array.isArray(g.options) ? g.options.filter(Boolean) : [];
+  const options = generatedOptions(g.options, g.correctAnswer);
   const answer = String(g.correctAnswer ?? '').trim();
   if (options.length >= 2) {
     const q = blankQuestion('mcq');
     q.prompt = prompt;
     q.marks = Number(g.marks) || 1;
-    const matches = answer ? options.map((text, i) => text.trim().toLowerCase() === answer.toLowerCase() ? i : -1).filter(i => i >= 0) : [];
-    q.options = options.map((text, i) => ({ text, isCorrect: matches.length === 1 && matches[0] === i }));
+    q.options = options;
     // No fabricated default correct option: unmatched or ambiguous keys stay unresolved for teacher review.
     q.explanation = g.explanation ?? '';
     return q;
