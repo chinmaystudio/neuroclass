@@ -1,0 +1,14 @@
+# Publishing an official mobile download
+
+The public page is **/download**. Its Android and iOS release entries are deliberately null until a real production distribution is verified. The navigation, website fallback and platform status work without an account. Merely building the app or passing CI does not make a release available.
+
+## Android gate
+
+1. Build the production flavor from a reviewed Flutter commit. Use the owner's approved release keystore; never use the debug signer or store private keys/passwords in this repository.
+2. Verify the package name `com.app.neuroclassmobile`, version name and version code with the Android SDK tools. Run `apksigner verify --verbose --print-certs <apk>` on the actual APK and compare its certificate SHA-256 to the separately approved **public** release signer fingerprint. Confirm the manifest is not debuggable. APK file SHA-256 and signer-certificate SHA-256 are different values.
+3. Test installation and the intended upgrade path on a disposable device/profile. Do not assume that a previous app signed with another key upgrades in place. Never ask users to bypass Play Protect or system security warnings.
+4. Publish the APK to a stable, non-draft, non-prerelease, version-specific release in **chinmaystudio/neuroclass_app**. Required tag: `android-v<VERSION>-<BUILD>`; exact asset: `NeuroClass-<VERSION>-<BUILD>-release.apk`. No redirects to unrelated hosts, `latest`, old `apk-v1`, shorteners, CI artifacts, test APKs or editable branch URLs. Do not replace the asset under the same tag: publish a new version/build.
+5. Retrieve the file anonymously from its public release URL, verify the downloaded size/hash/signature match the original, then have the authorized maintainer set the checked-in `android` entry in `frontend/config/mobileReleases.ts`. Fields: `verified: true`, `packageName`, `version`, positive integer `build`, positive integer `bytes`, actual 64-hex `sha256`, actual 64-hex `signerSha256`, 40-hex `sourceCommit`, `tag`, `asset`. The website constructs the URL under the official repository; it does not accept an arbitrary URL.
+6. For iOS, independently verify the official publisher, app identity, version and availability on Apple's public App Store. Only then set `ios` with `verified: true`, the actual numeric `appStoreId` and `version`. Do not imply that Android distribution also makes iOS available.
+
+Run `npm run lint`, `npm run build`, `node scripts/verify-search.mjs`, `node scripts/verify-privacy.mjs`, and `npm exec -- tsx scripts/verify-mobile-download.ts`. Test the built page, mobile navigation, exact release links and public status again after deployment. If the asset is missing, inaccessible, revoked, or fails verification, clear the entry and redeploy rather than leaving a broken or misleading button.

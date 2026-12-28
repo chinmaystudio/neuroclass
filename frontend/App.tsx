@@ -6,6 +6,7 @@ import Navbar from './components/common/Navbar';
 import { Landing } from './features/landing/Landing';
 import { AuthCallbackPage, RoleChooser } from './features/auth/GoogleAuth';
 import { AboutPage, ContactPage, NotFoundPage, PrivacyPage, TermsPage } from './features/public/InfoPages';
+import { DownloadPage } from './features/public/DownloadPage';
 import { GuidePage, HelpIndexPage } from './features/public/HelpPages';
 import { AnimatePresence } from 'motion/react';
 import { AuthModal } from './components/auth/AuthModal';
@@ -82,6 +83,7 @@ const AppContent = () => {
           <Route path="/auth/callback" element={<AuthCallbackPage />} />
           <Route path="/help" element={<HelpIndexPage />} />
           <Route path="/help/:slug" element={<GuidePage />} />
+          <Route path="/download" element={<DownloadPage />} />
           <Route path="/about" element={<AboutPage />} />
           <Route path="/contact" element={<ContactPage />} />
           <Route path="/privacy" element={<PrivacyPage />} />

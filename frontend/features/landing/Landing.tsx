@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Badge, Button, Card, ClassroomBanner } from '../../components/ui';
+import { Badge, Button, buttonClasses, Card, ClassroomBanner } from '../../components/ui';
 import { SiteFooter } from '../public/PublicLayout';
 import { usePageMeta } from '../public/usePageMeta';
 import { PUBLIC_ROUTES } from '../public/content';
@@ -39,6 +39,7 @@ export const Landing: React.FC<{ onSignIn: () => void; onSignUp: () => void }> =
         <div className="mt-8 flex flex-wrap gap-3">
           <Button size="lg" onClick={onSignUp}>Create an account</Button>
           <Button size="lg" variant="outline" onClick={onSignIn}>Sign in</Button>
+          <Link to="/download" className={buttonClasses('secondary', 'lg')}>Get the mobile app</Link>
         </div>
       </div>
 

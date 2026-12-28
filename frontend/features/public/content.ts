@@ -347,6 +347,7 @@ export type PublicRoute = { path: string; title: string; description: string; ch
 
 export const PUBLIC_ROUTES: PublicRoute[] = [
   { path: '/', title: 'NeuroClass: classroom and learning management system', description: 'Manage classrooms, online tests, coding assignments, attendance and AI-assisted learning materials for teachers and students with NeuroClass.', changefreq: 'weekly', priority: 1 },
+  { path: '/download', title: 'Download the NeuroClass mobile app', description: 'Check official NeuroClass app availability for Android and iPhone, or use the classroom website on your phone.', changefreq: 'monthly', priority: 0.7 },
   { path: '/help', title: 'Help and guides', description: 'Step-by-step guides for teachers and students: classrooms, tests, proctoring, attendance and results.', changefreq: 'monthly', priority: 0.8 },
   ...GUIDES.map((g) => ({ path: `/help/${g.slug}`, title: g.title, description: g.description, changefreq: 'monthly' as const, priority: 0.7 })),
   { path: '/about', title: 'About NeuroClass', description: 'Why NeuroClass exists, what it does, and the principles behind its proctoring and attendance features.', changefreq: 'monthly', priority: 0.6 },

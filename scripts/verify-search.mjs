@@ -12,7 +12,7 @@ const xml = file('sitemap.xml');
 const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m=>new URL(m[1]));
 assert(locs.length > 0, 'empty sitemap');
 const host = locs[0].origin;
-const allowed = new Set(['/','/help','/about','/contact','/privacy','/terms']);
+const allowed = new Set(['/','/download','/help','/about','/contact','/privacy','/terms']);
 const content = readFileSync('frontend/features/public/content.ts','utf8');
 for (const match of content.matchAll(/slug: '([a-z0-9-]+)'/g)) allowed.add('/help/'+match[1]);
 assert.deepEqual(new Set(locs.map(u=>u.pathname)), allowed, 'sitemap differs from the public route inventory');

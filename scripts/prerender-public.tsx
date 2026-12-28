@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter, Routes, Route, Link } from 'react-router-dom';
 import { Landing } from '../frontend/features/landing/Landing';
 import { AboutPage, ContactPage, NotFoundPage, PrivacyPage, TermsPage } from '../frontend/features/public/InfoPages';
+import { DownloadPage } from '../frontend/features/public/DownloadPage';
 import { HelpIndexPage, GuidePage } from '../frontend/features/public/HelpPages';
 
 // The same route components supply HTML to visitors and crawlers. The browser
@@ -12,14 +13,15 @@ export function renderPublicPage(url: string) {
   return renderToStaticMarkup(
     <StaticRouter location={url}>
       <header className="border-b border-line bg-surface px-6 py-3">
-        <nav aria-label="Main navigation" className="mx-auto flex max-w-6xl gap-5">
-          <Link to="/">NeuroClass</Link><Link to="/help">Help and guides</Link><Link to="/about">About</Link>
+        <nav aria-label="Main navigation" className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2">
+          <Link to="/">NeuroClass</Link><Link to="/help">Help and guides</Link><Link to="/download">Mobile app</Link><Link to="/about">About</Link>
         </nav>
       </header>
       <noscript><p>Public guides are available without JavaScript. Enable JavaScript to sign in or use classroom tools.</p></noscript>
       <Routes>
         <Route path="/" element={<Landing onSignIn={() => {}} onSignUp={() => {}} />} />
         <Route path="/help" element={<HelpIndexPage />} /><Route path="/help/:slug" element={<GuidePage />} />
+        <Route path="/download" element={<DownloadPage />} />
         <Route path="/about" element={<AboutPage />} /><Route path="/contact" element={<ContactPage />} />
         <Route path="/privacy" element={<PrivacyPage />} /><Route path="/terms" element={<TermsPage />} />
         <Route path="*" element={<NotFoundPage />} />

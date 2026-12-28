@@ -22,6 +22,7 @@ const Navbar: React.FC<NavbarProps> = ({ onLogin }) => {
   const isHome = location.pathname === '/';
   const links = [
     { name: 'Features', href: isHome ? '#features' : '/#features' },
+    { name: 'Mobile app', href: '/download' },
     { name: 'Help', href: '/help' },
     { name: 'About', href: '/about' },
   ];
@@ -57,6 +58,7 @@ const Navbar: React.FC<NavbarProps> = ({ onLogin }) => {
         )}
         <div className="ml-auto hidden items-center gap-2 md:flex">{themeButton}{account}</div>
         <div className="ml-auto flex items-center gap-1 md:hidden">
+          <Link to="/download" aria-label="Mobile app download and availability" aria-current={location.pathname === '/download' ? 'page' : undefined} className="focus-ring inline-flex min-h-11 items-center rounded-button px-2 text-support font-semibold text-primary hover:bg-primary-light">Mobile app</Link>
           {themeButton}
           <IconButton label="Open menu" icon={<IconMenu size={22} />} onClick={() => setOpen(true)} />
         </div>
