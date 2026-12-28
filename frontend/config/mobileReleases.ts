@@ -1,7 +1,6 @@
 /**
- * Public distribution metadata, reviewed at release time. This is NOT linked to
- * mutable "latest", a branch, GitHub Actions, query parameters or user storage.
- * Null means the website does not offer a public installer for that platform.
+ * Reviewed, public distribution metadata. Never read from user storage, URL
+ * parameters, CI or a mutable "latest" tag. Null means no public installer.
  * See docs/MOBILE_DOWNLOAD.md before populating either entry.
  */
 export const mobileReleaseManifest: { android: unknown; ios: unknown } = {
@@ -15,23 +14,27 @@ const record = (v: unknown): Record<string, unknown> | null =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
 
 export interface AndroidRelease {
+  channel: 'beta' | 'stable'; deviceQaPassed: boolean;
   version: string; build: number; url: string; bytes: number; sha256: string; signerSha256: string;
 }
 export function androidRelease(input: unknown): AndroidRelease | null {
   const m = record(input);
-  if (!m || m.verified !== true || m.packageName !== 'com.app.neuroclassmobile') return null;
-  const v=m.version, build=m.build, bytes=m.bytes, hash=m.sha256, signer=m.signerSha256, commit=m.sourceCommit;
-  if (typeof v!=='string'||!versionPattern.test(v)||Number(v.split('.')[0])<2||
-      typeof build!=='number'||!Number.isSafeInteger(build)||build<1||
-      typeof bytes!=='number'||!Number.isSafeInteger(bytes)||bytes<1||
-      typeof hash!=='string'||!digestPattern.test(hash)||typeof signer!=='string'||!digestPattern.test(signer)||
-      typeof commit!=='string'||!/^[a-f0-9]{40}$/i.test(commit)) return null;
-  const tag='android-v'+v+'-'+build;
-  const asset='NeuroClass-'+v+'-'+build+'-release.apk';
-  if (m.tag!==tag || m.asset!==asset || 'url' in m) return null;
+  if (!m || m.verified !== true || m.nonDebuggable !== true || m.packageName !== 'com.app.neuroclassmobile') return null;
+  const { channel, deviceQaPassed, version: v, build, bytes, sha256: hash, signerSha256: signer, sourceCommit: commit } = m;
+  if ((channel !== 'beta' && channel !== 'stable') || typeof deviceQaPassed !== 'boolean' ||
+      (channel === 'stable' && !deviceQaPassed) ||
+      typeof v !== 'string' || !versionPattern.test(v) || Number(v.split('.')[0]) < 2 ||
+      typeof build !== 'number' || !Number.isSafeInteger(build) || build < 1 ||
+      typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 1 ||
+      typeof hash !== 'string' || !digestPattern.test(hash) || typeof signer !== 'string' || !digestPattern.test(signer) ||
+      typeof commit !== 'string' || !/^[a-f0-9]{40}$/i.test(commit)) return null;
+  const versionBuild = v + '-' + build + (channel === 'beta' ? '-beta' : '');
+  const tag = 'android-v' + versionBuild;
+  const asset = 'NeuroClass-' + versionBuild + '-release.apk';
+  if (m.tag !== tag || m.asset !== asset || 'url' in m) return null;
   return {
-    version:v,build,bytes,sha256:hash.toLowerCase(),signerSha256:signer.toLowerCase(),
-    url:'https://github.com/chinmaystudio/neuroclass_app/releases/download/'+tag+'/'+asset,
+    channel, deviceQaPassed, version: v, build, bytes, sha256: hash.toLowerCase(), signerSha256: signer.toLowerCase(),
+    url: 'https://github.com/chinmaystudio/neuroclass_app/releases/download/' + tag + '/' + asset,
   };
 }
 export function iosRelease(input: unknown): {version: string; url:string} | null {
