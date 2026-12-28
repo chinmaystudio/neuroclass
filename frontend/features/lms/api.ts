@@ -21,7 +21,7 @@ async function token() {
   return value;
 }
 
-async function request<T>(method: string, path: string, body?: unknown, init: { signal?: AbortSignal; form?: FormData; keepalive?: boolean; absolute?: boolean } = {}): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, init: { signal?: AbortSignal; form?: FormData; keepalive?: boolean; absolute?: boolean; cache?: RequestCache } = {}): Promise<T> {
   const headers: Record<string, string> = { Authorization: `Bearer ${await token()}` };
   let payload: BodyInit | undefined;
   if (init.form) payload = init.form;
@@ -31,7 +31,7 @@ async function request<T>(method: string, path: string, body?: unknown, init: { 
   }
   let response: Response;
   try {
-    response = await fetch(getApiUrl(init.absolute ? path : `/api/v1/${path}`), { method, headers, body: payload, signal: init.signal, keepalive: init.keepalive });
+    response = await fetch(getApiUrl(init.absolute ? path : `/api/v1/${path}`), { method, headers, body: payload, signal: init.signal, keepalive: init.keepalive, cache: init.cache });
   } catch (error) {
     if ((error as Error).name === 'AbortError') throw error;
     // fetch() also fails like this when the server is unreachable or rejects the
@@ -51,7 +51,7 @@ async function request<T>(method: string, path: string, body?: unknown, init: { 
 }
 
 export const api = {
-  get: <T,>(path: string, signal?: AbortSignal) => request<T>('GET', path, undefined, { signal }),
+  get: <T,>(path: string, signal?: AbortSignal, cache?: RequestCache) => request<T>('GET', path, undefined, { signal, cache }),
   post: <T,>(path: string, body?: unknown, options?: { keepalive?: boolean }) => request<T>('POST', path, body ?? {}, options),
   put: <T,>(path: string, body: unknown) => request<T>('PUT', path, body),
   patch: <T,>(path: string, body: unknown) => request<T>('PATCH', path, body),

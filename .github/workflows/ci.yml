@@ -25,6 +25,18 @@ jobs:
         env:
           NC_PLAYWRIGHT_CHANNEL: chromium
         run: npm run test:local-runner
+      - name: Exam reliability regression tests
+        run: node --import tsx --test scripts/test-answer-queue.ts scripts/test-monitor-polling.ts scripts/test-local-coding-grade.ts
+      - name: Teacher local grading browser test
+        env:
+          NC_PLAYWRIGHT_CHANNEL: chromium
+        run: node scripts/test-local-coding-grade-browser.mjs
+      - name: Attendance polling test
+        run: node scripts/test-attendance-polling.mjs
+      - name: Secure exam browser test
+        env:
+          NC_PLAYWRIGHT_CHANNEL: chromium
+        run: node scripts/test-secure-exam-browser.mjs
       - name: Production build
         run: npm run build
 

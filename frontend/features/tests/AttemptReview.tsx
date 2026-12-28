@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Clock3, Code2, RefreshCw, ShieldAlert, ShieldCheck, XCircle } from '../../components/ui/icons-compat';
 import { api, formatDateTime } from '../lms/api';
 import { QUESTION_TYPE_LABELS } from '../lms/types';
 import { Badge, Button, ErrorNote, inputClass, Modal, Spinner, useAsync } from '../lms/ui';
 import { cn } from '../../lib/utils';
+import { LocalCodingGradePanel } from './LocalCodingGradePanel';
 
 const EVENT_LABELS: Record<string, string> = {
   tab_hidden: 'Left the exam tab', window_blur: 'Window lost focus', fullscreen_exit: 'Exited full screen', clipboard_blocked: 'Copy/paste blocked', context_menu_blocked: 'Right-click blocked', drop_blocked: 'Drag-and-drop blocked',
@@ -21,6 +22,19 @@ export const AttemptReview: React.FC<{ attemptId: string; onClose: (changed: boo
   const [error, setError] = useState<string | null>(null);
   const [changed, setChanged] = useState(false);
   const [tab, setTab] = useState<'answers' | 'proctoring'>('answers');
+  const localSlot = useRef<string | null>(null);
+  const [localQuestion, setLocalQuestion] = useState<string | null>(null);
+  const claimLocalSlot = (questionId: string) => {
+    if (localSlot.current !== null) return null;
+    localSlot.current = questionId;
+    setLocalQuestion(questionId);
+    return () => {
+      if (localSlot.current === questionId) {
+        localSlot.current = null;
+        setLocalQuestion(null);
+      }
+    };
+  };
 
   const act = async (label: string, fn: () => Promise<unknown>) => {
     setBusy(label); setError(null);
@@ -55,6 +69,11 @@ export const AttemptReview: React.FC<{ attemptId: string; onClose: (changed: boo
                 const manual = a?.needsManualReview || ['long_answer', 'short_answer', 'fill_blank', 'coding'].includes(q.type);
                 const g = grades[q.id] ?? { manualScore: a?.manualScore ?? '', feedback: a?.feedback ?? '' };
                 const r = a?.response;
+                const localFallback = ['submitted', 'auto_submitted', 'evaluated', 'flagged'].includes(data.attempt.status) &&
+                  q.type === 'coding' && a?.needsManualReview && a?.manualScore == null &&
+                  ['runner_unavailable', 'runner_error'].includes(a?.evaluation?.status) &&
+                  ['python', 'javascript'].includes(r?.language) && typeof r?.source === 'string' && r.source.trim() &&
+                  q.coding?.languages?.includes(r.language) && q.testCases?.length > 0;
                 return (
                   <div key={q.id} className={cn('space-y-3 rounded-card border p-4', a?.needsManualReview ? 'border-warning bg-warning-bg' : 'border-line ')}>
                     <div className="flex flex-wrap items-center gap-2"><span className="text-xs font-semibold">Q{i + 1}</span><span className="text-meta font-bold text-ink-2">{QUESTION_TYPE_LABELS[q.type as keyof typeof QUESTION_TYPE_LABELS]}</span>{a?.needsManualReview && <Badge tone="amber">Needs your review</Badge>}<span className="ml-auto text-xs font-bold">{a?.awardedMarks ?? 0} / {q.marks}</span></div>
@@ -78,11 +97,22 @@ export const AttemptReview: React.FC<{ attemptId: string; onClose: (changed: boo
                             <div className="grid gap-1">{(a.evaluation.results ?? []).map((t: any, k: number) => <div key={k} className={cn('flex items-center gap-2', t.passed ? 'text-success-ink' : 'text-danger-ink')}>{t.passed ? <CheckCircle2 size={12} /> : <XCircle size={12} />} Case {k + 1}{t.hidden ? ' (hidden)' : ''} · {t.status} {t.timeMs !== null ? `· ${t.timeMs} ms` : ''}</div>)}</div>
                           </div>
                         )}
+                        {localFallback && <LocalCodingGradePanel
+                          key={attemptId + ':' + q.id + ':' + a.savedAt}
+                          language={r.language} source={r.source} cases={q.testCases} maxMarks={Number(q.marks)}
+                          timeLimitMs={Number(q.coding.timeLimitMs)} disabled={!!busy || review.loading || g.manualScore !== '' || (localQuestion !== null && localQuestion !== q.id)}
+                          claimSlot={() => claimLocalSlot(q.id)}
+                          onUse={(score) => setGrades((previous) => {
+                            const current = previous[q.id];
+                            if (a.manualScore != null || (current && current.manualScore !== '')) return previous;
+                            return { ...previous, [q.id]: { manualScore: String(score), feedback: current?.feedback ?? a.feedback ?? '' } };
+                          })}
+                        />}
                       </div>
                     )}
                     {manual && data.attempt.status !== 'in_progress' && (
                       <div className="grid gap-2 sm:grid-cols-[140px_1fr]">
-                        <input type="number" aria-label="Marks awarded" step={0.5} min={-(q.negativeMarks ?? 0)} max={q.marks} placeholder={`Marks / ${q.marks}`} value={g.manualScore} onChange={(e) => setGrades({ ...grades, [q.id]: { ...g, manualScore: e.target.value } })} className={inputClass} />
+                        <input type="number" aria-label="Marks awarded" step={0.01} min={-(q.negativeMarks ?? 0)} max={q.marks} placeholder={`Marks / ${q.marks}`} value={g.manualScore} onChange={(e) => setGrades({ ...grades, [q.id]: { ...g, manualScore: e.target.value } })} className={inputClass} />
                         <input aria-label="Feedback" placeholder="Feedback for the student (optional)" value={g.feedback} onChange={(e) => setGrades({ ...grades, [q.id]: { ...g, feedback: e.target.value } })} className={inputClass} />
                       </div>
                     )}
@@ -90,8 +120,8 @@ export const AttemptReview: React.FC<{ attemptId: string; onClose: (changed: boo
                 );
               })}
               <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 rounded-card bg-surface p-2 ">
-                {data.questions.some((q: any) => q.type === 'coding') && <Button variant="secondary" loading={busy === 'rerun'} onClick={() => void act('rerun', () => api.post(`attempts/${attemptId}/reevaluate-coding`))} icon={<RefreshCw size={14} />}>Re-run code tests</Button>}
-                <Button loading={busy === 'grade'} disabled={!Object.keys(grades).length} onClick={() => void saveGrades()}>Save grades</Button>
+                {data.questions.some((q: any) => q.type === 'coding') && <Button variant="secondary" loading={busy === 'rerun'} disabled={localQuestion !== null || !!busy} onClick={() => void act('rerun', () => api.post(`attempts/${attemptId}/reevaluate-coding`))} icon={<RefreshCw size={14} />}>Re-run code tests</Button>}
+                <Button loading={busy === 'grade'} disabled={!Object.keys(grades).length || localQuestion !== null || !!busy} onClick={() => void saveGrades()}>Save grades</Button>
               </div>
             </div>
           )}

@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BarChart3, CheckCircle2, Eye, EyeOff, Radio, ShieldAlert, Users, Wifi, WifiOff } from '../../components/ui/icons-compat';
 import { api, formatDateTime } from '../lms/api';
 import { Badge, Button, Card, EmptyState, ErrorNote, Spinner, useAsync, AVAILABILITY_BADGE } from '../lms/ui';
 import { AttemptReview } from './AttemptReview';
 import { cn } from '../../lib/utils';
+import { createMonitorPoller, initialMonitorSnapshot } from './monitorPolling';
 
 export const TestResults: React.FC<{ testId: string; onBack: () => void; initialView?: 'results' | 'monitor' }> = ({ testId, onBack, initialView = 'results' }) => {
   const [view, setView] = useState<'results' | 'monitor'>(initialView);
@@ -11,6 +12,11 @@ export const TestResults: React.FC<{ testId: string; onBack: () => void; initial
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const data = results.data;
+  // Older servers counted provisional zeroes in averages. Suppress those
+  // statistics until the server returns fully evaluated-attempt aggregates.
+  const metricsFinal = data?.metrics?.gradedCount != null || !data?.metrics?.pendingManualReview;
+  const average = metricsFinal ? data?.metrics?.average : null;
+  const passRate = metricsFinal ? data?.metrics?.passRate : null;
 
   const release = async (released: boolean) => {
     setError(null);
@@ -30,15 +36,15 @@ export const TestResults: React.FC<{ testId: string; onBack: () => void; initial
       </div>
       <ErrorNote message={error || results.error} onRetry={results.error ? results.reload : undefined} />
 
-      {view === 'monitor' ? <LiveMonitor testId={testId} onReview={setReviewing} /> : results.loading && !data ? <Spinner /> : data?.metrics && (
+      {view === 'monitor' ? <LiveMonitor key={testId} testId={testId} onReview={setReviewing} /> : results.loading && !data ? <Spinner /> : data?.metrics && (
         <>
           <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <Metric label="Enrolled" value={data.metrics.enrolled} />
             <Metric label="Submitted" value={data.metrics.submitted} />
             <Metric label="In progress" value={data.metrics.inProgress} />
             <Metric label="Needs grading" value={data.metrics.pendingManualReview} tone={data.metrics.pendingManualReview ? 'amber' : undefined} />
-            <Metric label="Average" value={`${data.metrics.average}%`} />
-            <Metric label="Pass rate" value={data.metrics.passRate === null ? '—' : `${data.metrics.passRate}%`} />
+            <Metric label="Average" value={average == null ? "—" : `${average}%`} />
+            <Metric label="Pass rate" value={passRate == null ? "—" : `${passRate}%`} />
           </div>
           <Card className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -56,7 +62,7 @@ export const TestResults: React.FC<{ testId: string; onBack: () => void; initial
                     <tr key={a.id} className="border-b border-line last:border-0 ">
                       <td className="px-5 py-3"><p className="font-bold">{a.student.name}</p><p className="text-xs text-ink-2">{a.student.rollNumber ? `Roll ${a.student.rollNumber}` : a.student.email}</p></td>
                       <td><Badge tone={a.status === 'evaluated' ? 'green' : ['submitted', 'auto_submitted'].includes(a.status) ? 'amber' : 'blue'}>{a.status === 'submitted' || a.status === 'auto_submitted' ? 'needs grading' : a.status.replace('_', ' ')}</Badge></td>
-                      <td className="font-bold">{a.score ?? '—'}{a.maxScore ? ` / ${a.maxScore}` : ''} <span className="text-xs font-normal text-ink-2">{a.percentage !== null ? `${a.percentage}%` : ''}</span></td>
+                      <td className="font-bold">{a.status === 'evaluated' ? <>{a.score ?? '—'}{a.maxScore ? ` / ${a.maxScore}` : ''} <span className="text-xs font-normal text-ink-2">{a.percentage != null ? `${a.percentage}%` : ''}</span></> : ['submitted', 'auto_submitted', 'flagged'].includes(a.status) ? <span className="text-xs text-ink-2">Not final</span> : '—'}</td>
                       <td><span className={cn('font-bold', (a.integrityScore ?? 100) < 60 ? 'text-danger-ink' : (a.integrityScore ?? 100) < 85 ? 'text-warning-ink' : 'text-success-ink')}>{a.integrityScore ?? 100}</span></td>
                       <td>{a.warningCount}</td>
                       <td className="text-xs">{a.identityStatus.replace('_', ' ')}</td>
@@ -75,7 +81,7 @@ export const TestResults: React.FC<{ testId: string; onBack: () => void; initial
                 <div key={q.questionId} className="grid grid-cols-[40px_1fr_120px] items-center gap-3 text-sm">
                   <span className="font-semibold text-ink-2">Q{q.position + 1}</span>
                   <span className="truncate" title={q.prompt}>{q.prompt}</span>
-                  <div className="flex items-center gap-2"><div className="h-2 flex-1 overflow-hidden rounded-full bg-line-2 "><div className={cn('h-full rounded-full', q.averagePercent < 40 ? 'bg-danger' : q.averagePercent < 70 ? 'bg-warning' : 'bg-success')} style={{ width: `${Math.min(100, q.averagePercent)}%` }} /></div><span className="w-10 text-right text-xs font-bold">{q.averagePercent}%</span></div>
+                  {!metricsFinal || q.averagePercent == null ? <span className="text-right text-xs text-ink-2">Not graded</span> : <div className="flex items-center gap-2"><div className="h-2 flex-1 overflow-hidden rounded-full bg-line-2 "><div className={cn('h-full rounded-full', q.averagePercent < 40 ? 'bg-danger' : q.averagePercent < 70 ? 'bg-warning' : 'bg-success')} style={{ width: `${Math.min(100, q.averagePercent)}%` }} /></div><span className="w-10 text-right text-xs font-bold">{q.averagePercent}%</span></div>}
                 </div>
               ))}
             </Card>
@@ -89,19 +95,48 @@ export const TestResults: React.FC<{ testId: string; onBack: () => void; initial
 
 /** Polls every 10 s. Shows only attempts for this teacher’s test (enforced server-side). */
 const LiveMonitor: React.FC<{ testId: string; onReview: (attemptId: string) => void }> = ({ testId, onReview }) => {
-  const monitor = useAsync(() => api.get<any>(`tests/${testId}/monitor`), [testId]);
+  const [monitor, setMonitor] = useState(() => initialMonitorSnapshot<{ attempts: any[] }>());
+  const poller = useRef<ReturnType<typeof createMonitorPoller<{ attempts: any[] }>> | null>(null);
   useEffect(() => {
-    const t = window.setInterval(() => monitor.reload(), 10_000);
-    return () => window.clearInterval(t);
-  }, [testId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const attempts = monitor.data?.attempts ?? [];
-  const active = attempts.filter((a: any) => ['calibrating', 'in_progress'].includes(a.status));
-  if (monitor.loading && !monitor.data) return <Spinner label="Connecting to live exam…" />;
+    const activePoller = createMonitorPoller(async (signal) => {
+      const data = await api.get<{ attempts: any[] }>(`tests/${testId}/monitor`, signal, 'no-store');
+      if (!data || !Array.isArray(data.attempts)) throw new Error('The live monitor returned an invalid response.');
+      return data;
+    }, setMonitor, { visible: () => !document.hidden });
+    poller.current = activePoller;
+    const refresh = () => activePoller.visibilityChanged();
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    void activePoller.refresh();
+    return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
+      activePoller.stop();
+      poller.current = null;
+    };
+  }, [testId]);
+  const refresh = () => { void poller.current?.refresh(); };
+  const attempts = monitor.data?.attempts;
+  const active = attempts?.filter((a: any) => ['calibrating', 'in_progress'].includes(a.status));
+  const stale = Boolean(monitor.error || (monitor.lastUpdated !== null && Date.now() - monitor.lastUpdated > 20_000));
   return (
     <div className="space-y-4">
-      <ErrorNote message={monitor.error} onRetry={monitor.reload} />
-      <p className="text-xs text-ink-2">{active.length} student(s) currently in the exam · refreshes every 10 seconds</p>
-      {attempts.length === 0 ? <EmptyState icon={<Radio size={32} />} title="Nobody has started yet" /> : (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div role="status" aria-live="polite" className="space-y-1">
+          <p className="text-xs text-ink-2">
+            {active ? `${active.length} student(s) ${stale ? 'were active at the last confirmed update' : 'currently in the exam'}` : 'Live count unavailable'}
+          </p>
+          <p className={cn('text-xs', stale ? 'font-bold text-warning-ink' : 'text-ink-2')}>
+            {monitor.lastUpdated !== null ? `Last confirmed update: ${new Date(monitor.lastUpdated).toLocaleTimeString()}` : 'No confirmed update yet'}
+            {stale ? ' · Stale data' : ''}{monitor.loading ? ' · Refreshing…' : ' · Refreshes every 10 seconds while visible'}
+          </p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={refresh} disabled={monitor.loading}>Refresh now</Button>
+      </div>
+      <ErrorNote message={monitor.error ? `${monitor.error} ${attempts ? 'Showing the last confirmed snapshot.' : 'The number of active students is unknown.'}` : null} onRetry={refresh} />
+      {!attempts ? (monitor.loading ? <Spinner label="Connecting to live exam." /> : <EmptyState icon={<WifiOff size={32} />} title="Live monitor unavailable" body="Refresh to reconnect. Student activity cannot be determined from this response." />) : attempts.length === 0 ? <EmptyState icon={<Radio size={32} />} title={stale ? 'Last confirmed snapshot had no attempts' : 'Nobody has started yet'} /> : (
         <div className="grid gap-3 md:grid-cols-2">
           {attempts.map((a: any) => (
             <Card key={a.id} className={cn('space-y-3', a.escalated && 'border-danger bg-danger-bg', a.riskLevel === 'high' && 'border-danger')}>

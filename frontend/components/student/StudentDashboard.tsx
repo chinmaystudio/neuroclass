@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { EnrolledClasses } from './EnrolledClasses';
 import { JoinClassWizard } from './JoinClassWizard';
 import { StudentTestsPanel } from '../../features/tests/StudentTestsPanel';
@@ -12,7 +12,7 @@ import { ClassroomLearningBot } from './ClassroomLearningBot';
 import { StudentAttendanceModal } from './StudentAttendanceModal';
 import { supabase } from '../../database/supabase';
 import { useAuth } from '../../context/AuthContext';
-import { getApiUrl } from '../../config/apiConfig';
+import { fetchActiveAttendance, type AttendanceSession } from './attendancePolling';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { BarChart3, BookOpen, Clock, FileText, LayoutDashboard, Lightbulb, MessageCircle, Settings } from '../ui/icons-compat';
 import { Button, buttonClasses, Modal, PageHeader, Spinner, type NavSectionDef } from '../ui';
@@ -31,109 +31,181 @@ export const StudentDashboard: React.FC = () => {
   const activeSection: Section = SECTIONS.includes(rawSection) ? rawSection : 'dashboard';
   const setActiveSection = (next: string) => navigate(`/student/${next === 'dashboard' ? '' : next}${location.search}`);
   const [isJoinWizardOpen, setJoinWizardOpen] = useState(false);
-    const [activeTestId, setActiveTestId] = useState<string | null>(null);
+  const [activeTestId, setActiveTestId] = useState<string | null>(null);
   const [attendanceAlert, setAttendanceAlert] = useState<{ sessionId: string; classroomId: string; classroomName: string; sessionCode?: string; radiusMeters?: number } | null>(null);
   const [isAttendancePortalOpen, setIsAttendancePortalOpen] = useState(false);
   const [attendancePortal, setAttendancePortal] = useState<{ sessionId: string; classroomId: string; classroomName: string; sessionCode?: string; radiusMeters?: number } | null>(null);
   const { user } = useAuth();
+  const [secureExamActive, setSecureExamActive] = useState(() => document.documentElement.dataset.neuroclassExamActive === 'true');
+  const attendancePaused = Boolean(activeTestId) || secureExamActive;
+  const [attendanceHandoffError, setAttendanceHandoffError] = useState<string | null>(null);
+  const [handoffRetry, setHandoffRetry] = useState(0);
+  const [enrollmentRevision, setEnrollmentRevision] = useState(0);
+  const dismissedSessions = useRef(new Set<string>());
+
+  useEffect(() => {
+    const sync = () => setSecureExamActive(document.documentElement.dataset.neuroclassExamActive === 'true');
+    sync();
+    document.addEventListener('neuroclass:exam-state', sync);
+    return () => document.removeEventListener('neuroclass:exam-state', sync);
+  }, []);
+
+  useEffect(() => {
+    dismissedSessions.current.clear();
+    setAttendanceAlert(null);
+    setAttendancePortal(null);
+    setIsAttendancePortalOpen(false);
+  }, [user?.id]);
 
   const handoffParams = new URLSearchParams(location.search);
   const handoffClassroomId = handoffParams.get('attendance') === '1' ? handoffParams.get('classroomId') : null;
   const returnTo = handoffParams.get('return_to');
   const hasReturnToApp = returnTo?.startsWith('neuroclass://attendance-return') === true;
 
+  // Explicit mobile handoff: report failures and allow the student to retry.
   useEffect(() => {
-    if (!user?.id || !handoffClassroomId) return;
-    let cancelled = false;
+    if (!user?.id || !handoffClassroomId || attendancePaused) return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 12_000);
+    let mounted = true;
+    setAttendanceHandoffError(null);
     void (async () => {
-      const [{ data: authData }, { data: classroom }] = await Promise.all([
-        supabase.auth.getSession(),
-        supabase.from('classrooms').select('name').eq('id', handoffClassroomId).maybeSingle(),
-      ]);
-      const token = authData.session?.access_token;
-      if (!token || cancelled) return;
-      const response = await fetch(`${getApiUrl('/api/attendance/active')}?classroomId=${encodeURIComponent(handoffClassroomId)}`, { headers: { Authorization: `Bearer ${token}` } });
-      const payload = await response.json().catch(() => ({}));
-      if (cancelled || !payload.session) return;
-      const portal = { sessionId: payload.session.id, classroomId: handoffClassroomId, classroomName: classroom?.name || 'your classroom', sessionCode: payload.session.session_code, radiusMeters: payload.session.radius_meters };
-      setAttendancePortal(portal);
-      setIsAttendancePortalOpen(true);
+      try {
+        const [{ data: authData }, { data: classroom }] = await Promise.all([
+          supabase.auth.getSession(),
+          supabase.from('classrooms').select('name').eq('id', handoffClassroomId).maybeSingle(),
+        ]);
+        const token = authData.session?.access_token;
+        if (!token) throw new Error('Sign in again to mark attendance.');
+        if (!mounted) return;
+        if (controller.signal.aborted) throw new Error('Attendance request timed out.');
+        const session = await fetchActiveAttendance(handoffClassroomId, token, controller.signal);
+        if (!mounted) return;
+        if (!session) throw new Error('No active attendance session.');
+        setAttendancePortal({ sessionId: session.id, classroomId: handoffClassroomId, classroomName: classroom?.name || 'your classroom', sessionCode: session.session_code, radiusMeters: session.radius_meters });
+        dismissedSessions.current.add(session.id);
+        setIsAttendancePortalOpen(true);
+      } catch {
+        if (mounted) setAttendanceHandoffError('Unable to open attendance. Check your connection or ask your teacher to confirm attendance is open.');
+      } finally {
+        window.clearTimeout(timeout);
+      }
     })();
-    return () => { cancelled = true; };
-  }, [handoffClassroomId, user?.id]);
+    return () => {
+      mounted = false;
+      controller.abort();
+      window.clearTimeout(timeout);
+    };
+  }, [handoffClassroomId, user?.id, attendancePaused, handoffRetry]);
 
+  // No attendance polling or interruptions during a secure exam.
+  // Sequential scheduling avoids overlapping polls and bounds API fan-out.
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id || attendancePaused) return;
     let channel: ReturnType<typeof supabase.channel> | null = null;
     let pollTimer: number | null = null;
+    let request: AbortController | null = null;
     let cancelled = false;
-
-    const subscribeToAttendanceAnnouncements = async () => {
-      const { data: enrollments, error } = await supabase
-        .from('students')
-        .select('classroom_id')
-        .eq('user_id', user.id)
-        .limit(100);
-      if (cancelled || error || !enrollments?.length) return;
-
-      const classroomIds = [...new Set(enrollments.map((enrollment: any) => enrollment.classroom_id).filter(Boolean))];
-      if (!classroomIds.length) return;
-      const { data: classrooms } = await supabase.from('classrooms').select('id,name').in('id', classroomIds).limit(100);
-      const classroomMap = new Map<string, string>((classrooms || []).map((classroom: any) => [classroom.id, classroom.name || 'your classroom']));
-
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.access_token) {
-        const activeSessions = await Promise.all(classroomIds.map(async (classroomId) => {
-          const response = await fetch(`${getApiUrl('/api/attendance/active')}?classroomId=${encodeURIComponent(classroomId)}`, { headers: { Authorization: `Bearer ${session.access_token}` } });
-          const payload = await response.json().catch(() => ({}));
-          return payload.session ? { ...payload.session, classroomId } : null;
-        }));
-        const alreadyActive = activeSessions.find(Boolean) as any;
-        if (!cancelled && alreadyActive) {
-          setAttendanceAlert({ sessionId: alreadyActive.id, classroomId: alreadyActive.classroomId, classroomName: classroomMap.get(alreadyActive.classroomId) || 'your classroom', sessionCode: alreadyActive.session_code, radiusMeters: alreadyActive.radius_meters });
-        }
-      }
-
-      const pollForActiveAttendance = async () => {
-        const { data: { session: authSession } } = await supabase.auth.getSession();
-        if (!authSession?.access_token || cancelled) return;
-        const activeSessions = await Promise.all(classroomIds.map(async (classroomId) => {
-          const response = await fetch(`${getApiUrl('/api/attendance/active')}?classroomId=${encodeURIComponent(classroomId)}`, { headers: { Authorization: `Bearer ${authSession.access_token}` } });
-          const payload = await response.json().catch(() => ({}));
-          return payload.session ? { ...payload.session, classroomId } : null;
-        }));
-        const active = activeSessions.find(Boolean) as any;
-        if (!cancelled && active) setAttendanceAlert({ sessionId: active.id, classroomId: active.classroomId, classroomName: classroomMap.get(active.classroomId) || 'your classroom', sessionCode: active.session_code, radiusMeters: active.radius_meters });
-      };
-      pollTimer = window.setInterval(() => void pollForActiveAttendance(), 15000);
-
-      channel = supabase
-        .channel(`student-attendance-announcements-${user.id}`)
-        .on(
-          'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'attendance_session_announcements' },
-          (payload) => {
-            const announcement: any = payload.new;
-            if (announcement.event_type !== 'attendance_started' || !classroomMap.has(announcement.classroom_id)) return;
-            setAttendanceAlert({
-              sessionId: announcement.attendance_session_id,
-              classroomId: announcement.classroom_id,
-              classroomName: classroomMap.get(announcement.classroom_id) || 'your classroom',
-              sessionCode: announcement.session_code,
-              radiusMeters: announcement.radius_meters,
-            });
-          },
-        )
-        .subscribe();
+    let running = false;
+    let classroomMap = new Map<string, string>();
+    const isPaused = () => cancelled || document.documentElement.dataset.neuroclassExamActive === 'true';
+    const alertFor = (session: AttendanceSession, classroomId: string) => {
+      if (isPaused() || dismissedSessions.current.has(session.id)) return;
+      setAttendanceAlert(current => current?.sessionId === session.id ? current : {
+        sessionId: session.id,
+        classroomId,
+        classroomName: classroomMap.get(classroomId) || 'your classroom',
+        sessionCode: session.session_code,
+        radiusMeters: session.radius_meters,
+      });
     };
-
-    void subscribeToAttendanceAnnouncements();
+    const schedule = () => {
+      if (!isPaused()) pollTimer = window.setTimeout(() => void poll(), 15_000);
+    };
+    const poll = async () => {
+      if (isPaused() || running) return;
+      running = true;
+      request = new AbortController();
+      const signal = request.signal;
+      const timeout = window.setTimeout(() => request?.abort(), 12_000);
+      try {
+        if (!classroomMap.size) {
+          const { data: enrollments, error } = await supabase
+            .from('students')
+            .select('classroom_id')
+            .eq('user_id', user.id)
+            .limit(100)
+            .abortSignal(signal);
+          if (error) throw error;
+          if (isPaused() || signal.aborted) return;
+          const ids = [...new Set((enrollments || []).map(enrollment => enrollment.classroom_id).filter(Boolean))] as string[];
+          if (!ids.length) return;
+          const { data: classrooms } = await supabase.from('classrooms').select('id,name').in('id', ids).limit(100).abortSignal(signal);
+          if (isPaused() || signal.aborted) return;
+          classroomMap = new Map(ids.map(id => [id, 'your classroom']));
+          for (const classroom of classrooms || []) classroomMap.set(classroom.id, classroom.name || 'your classroom');
+          if (!channel) {
+            channel = supabase
+              .channel('student-attendance-announcements-' + user.id)
+              .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'attendance_session_announcements' }, payload => {
+                const announcement = payload.new;
+                if (announcement.event_type !== 'attendance_started' || !classroomMap.has(announcement.classroom_id)) return;
+                alertFor({ id: announcement.attendance_session_id, session_code: announcement.session_code, radius_meters: announcement.radius_meters }, announcement.classroom_id);
+              })
+              .subscribe();
+          }
+        }
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token || isPaused() || signal.aborted) return;
+        const ids = [...classroomMap.keys()];
+        for (let offset = 0; offset < ids.length && !signal.aborted && !isPaused(); offset += 4) {
+          const batch = ids.slice(offset, offset + 4);
+          const results = await Promise.allSettled(batch.map(id => fetchActiveAttendance(id, session.access_token, signal)));
+          const first = results.findIndex(result => result.status === 'fulfilled' && result.value && !dismissedSessions.current.has(result.value.id));
+          if (first >= 0) {
+            const result = results[first];
+            if (result.status === 'fulfilled' && result.value && !signal.aborted) alertFor(result.value, batch[first]);
+            break;
+          }
+        }
+      } catch {
+        // Background network, auth and enrollment errors are retried safely.
+      } finally {
+        window.clearTimeout(timeout);
+        request = null;
+        running = false;
+        schedule();
+      }
+    };
+    const onFocus = () => {
+      if (isPaused() || running) return;
+      if (pollTimer !== null) window.clearTimeout(pollTimer);
+      void poll();
+    };
+    void poll();
+    window.addEventListener('online', onFocus);
+    window.addEventListener('focus', onFocus);
     return () => {
       cancelled = true;
-      if (pollTimer !== null) window.clearInterval(pollTimer);
-      if (channel) void supabase.removeChannel(channel);
+      request?.abort();
+      if (pollTimer !== null) window.clearTimeout(pollTimer);
+      window.removeEventListener('online', onFocus);
+      window.removeEventListener('focus', onFocus);
+      if (channel) void supabase.removeChannel(channel).catch(() => undefined);
     };
-  }, [user?.id]);
+  }, [user?.id, attendancePaused, enrollmentRevision]);
+
+  useEffect(() => {
+    if (!attendancePaused) return;
+    setAttendanceAlert(null);
+    setAttendancePortal(null);
+    setIsAttendancePortalOpen(false);
+  }, [attendancePaused]);
+
+  const dismissAttendance = () => {
+    if (attendanceAlert) dismissedSessions.current.add(attendanceAlert.sessionId);
+    setAttendanceAlert(null);
+  };
 
   const renderContent = () => {
     switch (activeSection) {
@@ -206,24 +278,29 @@ export const StudentDashboard: React.FC = () => {
           <a href={returnTo!} className={buttonClasses('outline', 'sm')}>Return to the NeuroClass app</a>
         </div>
       )}
+      {attendanceHandoffError && !attendancePaused && (
+        <div role="alert" className="mx-auto max-w-6xl px-4 pt-4 text-sm text-danger sm:px-6 lg:px-8">
+          {attendanceHandoffError} <Button variant="text" onClick={() => setHandoffRetry(value => value + 1)}>Retry attendance</Button>
+        </div>
+      )}
       {renderContent()}
 
       <Modal
-        open={Boolean(attendanceAlert)}
-        onClose={() => setAttendanceAlert(null)}
+        open={Boolean(attendanceAlert) && !attendancePaused}
+        onClose={dismissAttendance}
         title="Your teacher started attendance"
-        description={attendanceAlert ? <>Confirm you’re present for <strong className="font-semibold text-ink">{attendanceAlert.classroomName}</strong>. You’ll need to allow location access and complete Face ID on this device.</> : undefined}
+        description={attendanceAlert ? <>Confirm you're present for <strong className="font-semibold text-ink">{attendanceAlert.classroomName}</strong>. You'll need to allow location access and complete Face ID on this device.</> : undefined}
         footer={
           <>
-            <Button variant="text" onClick={() => setAttendanceAlert(null)}>Later</Button>
-            <Button onClick={() => { setAttendancePortal(attendanceAlert); setIsAttendancePortalOpen(true); setAttendanceAlert(null); }}>Mark attendance</Button>
+            <Button variant="text" onClick={dismissAttendance}>Later</Button>
+            <Button onClick={() => { setAttendancePortal(attendanceAlert); setIsAttendancePortalOpen(true); dismissAttendance(); }}>Mark attendance</Button>
           </>
         }
       >
         {attendanceAlert?.sessionCode && <p className="text-support text-ink-2">Session code <span className="font-mono font-semibold text-ink">{attendanceAlert.sessionCode}</span></p>}
       </Modal>
 
-      {isAttendancePortalOpen && attendancePortal && (
+      {!attendancePaused && isAttendancePortalOpen && attendancePortal && (
         <StudentAttendanceModal
           isOpen={isAttendancePortalOpen}
           classroomId={attendancePortal.classroomId}
@@ -239,11 +316,11 @@ export const StudentDashboard: React.FC = () => {
       <JoinClassWizard
         isOpen={isJoinWizardOpen}
         onClose={() => setJoinWizardOpen(false)}
-        onSuccess={() => setActiveSection('classes')}
+        onSuccess={() => { setEnrollmentRevision(value => value + 1); setActiveSection('classes'); }}
       />
 
       {activeTestId && (
-        <Suspense fallback={<div className="fixed inset-0 z-[200] flex items-center justify-center bg-canvas"><Spinner label="Opening the test…" /></div>}>
+        <Suspense fallback={<div className="fixed inset-0 z-[200] flex items-center justify-center bg-canvas"><Spinner label="Opening the test." /></div>}>
           <SecureExam
             testId={activeTestId}
             onExit={() => {

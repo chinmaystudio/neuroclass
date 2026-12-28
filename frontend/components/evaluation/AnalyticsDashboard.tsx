@@ -8,7 +8,7 @@ import type { TeacherTestSummary } from '../../features/lms/types';
 import { Card, CardHeader, CHART, DataTable, EmptyState, ErrorState, Field, PageHeader, ProgressBar, Select, Skeleton, StatCard, StatusBadge } from '../ui';
 
 type Classroom = { id: string; name: string };
-type Row = TeacherTestSummary & { classroomName: string; metrics: { submitted: number; average: number; passRate: number | null; pendingManualReview: number } | null; percentages: number[]; weakest: Array<{ prompt: string; averagePercent: number }> };
+type Row = TeacherTestSummary & { classroomName: string; metrics: { submitted: number; average: number | null; passRate: number | null; pendingManualReview: number } | null; percentages: number[]; weakest: Array<{ prompt: string; averagePercent: number }> };
 
 const BANDS = ['0–39', '40–49', '50–59', '60–69', '70–79', '80–89', '90–100'];
 const band = (p: number) => (p < 40 ? 0 : p >= 90 ? 6 : Math.floor(p / 10) - 3);
@@ -44,8 +44,8 @@ export const AnalyticsDashboard: React.FC = () => {
           return {
             ...t,
             metrics: r.metrics,
-            percentages: (r.attempts || []).map((a: any) => a.percentage).filter((p: unknown): p is number => typeof p === 'number'),
-            weakest: [...(r.perQuestion || [])].sort((a: any, b: any) => a.averagePercent - b.averagePercent).slice(0, 3),
+            percentages: (r.attempts || []).filter((a: any) => a.status === 'evaluated').map((a: any) => a.percentage).filter((p: unknown): p is number => typeof p === 'number'),
+            weakest: [...(r.perQuestion || [])].filter((q: any) => typeof q.averagePercent === 'number' && (q.gradedCount == null ? r.attempts?.some((a: any) => a.status === 'evaluated') : q.gradedCount > 0)).sort((a: any, b: any) => a.averagePercent - b.averagePercent).slice(0, 3),
           };
         }));
         if (cancelled) return;
@@ -148,7 +148,7 @@ export const AnalyticsDashboard: React.FC = () => {
                 { key: 'title', header: 'Test', cell: (r) => <span className="min-w-0"><span className="block truncate font-medium text-ink">{r.title}</span><span className="block truncate text-support text-ink-2">{r.classroomName}</span></span> },
                 { key: 'status', header: 'Status', cell: (r) => <StatusBadge status={r.availability === 'active' ? 'active' : r.availability === 'ended' ? 'completed' : 'scheduled'} label={r.availability === 'active' ? 'Live' : r.availability === 'ended' ? 'Ended' : 'Scheduled'} /> },
                 { key: 'submitted', header: 'Submitted', align: 'right', cell: (r) => <span className="tabular-nums">{r.stats?.submitted ?? 0}</span> },
-                { key: 'average', header: 'Average', align: 'right', cell: (r) => <span className="tabular-nums">{r.percentages.length ? `${Math.round(r.metrics!.average)}%` : '—'}</span> },
+                { key: 'average', header: 'Average', align: 'right', cell: (r) => <span className="tabular-nums">{r.percentages.length && r.metrics?.average != null ? `${Math.round(r.metrics.average)}%` : '—'}</span> },
                 { key: 'pass', header: 'Pass rate', align: 'right', hideOnMobile: true, cell: (r) => <span className="tabular-nums">{r.metrics?.passRate == null ? '—' : `${r.metrics.passRate}%`}</span> },
                 { key: 'grading', header: 'To grade', align: 'right', cell: (r) => <span className="tabular-nums">{r.metrics?.pendingManualReview ?? r.stats?.pendingReview ?? 0}</span> },
               ]}
