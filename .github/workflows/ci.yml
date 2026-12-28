@@ -47,6 +47,10 @@ jobs:
         env:
           NC_PLAYWRIGHT_CHANNEL: chromium
         run: node scripts/test-public-ux-browser.mjs
+      - name: Portal account lookup recovery
+        env:
+          NC_PLAYWRIGHT_CHANNEL: chromium
+        run: node scripts/test-portal-recovery-browser.mjs
       - name: Production build
         run: npm run build
       - name: Verify public discovery content and structured data
