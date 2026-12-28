@@ -39,7 +39,7 @@ export function seoPlugin(env: Record<string, string>): Plugin {
   }
   const site = baseUrl.origin;
   const client = env.VITE_ADSENSE_CLIENT?.trim();
-  const gsv = env.VITE_GOOGLE_SITE_VERIFICATION?.trim();
+  const gsv = env.VITE_GOOGLE_SITE_VERIFICATION?.trim() || (site === 'https://neuroclass.pages.dev' ? 'EzD_hJGV3hk9frfDz6lbtkrBfye64m8t4R0bAhMcU50' : undefined);
   return {
     name: 'neuroclass-seo', apply: 'build',
     writeBundle(opts) {
