@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider } from './context/AuthContext';
 import Navbar from './components/common/Navbar';
@@ -11,40 +11,18 @@ import { GuidePage, HelpIndexPage } from './features/public/HelpPages';
 import { AnimatePresence } from 'motion/react';
 import { AuthModal } from './components/auth/AuthModal';
 import { SessionGuardian } from './components/auth/SessionGuardian';
-import { FeedbackProvider, Spinner } from './components/ui';
-
-// When a user has the app open across a deploy, their current index.html
-// references chunk filenames that no longer exist on the server. The server
-// returns the SPA fallback (HTML) for the missing chunk, the browser rejects
-// it as a module (MIME mismatch), and the lazy import rejects. `lazyWithReload`
-// catches that specific failure and reloads the page once, so the new
-// index.html (with the fresh chunk names) takes over. One-shot, flag-gated via
-// sessionStorage to prevent reload loops.
-const lazyWithReload = <T extends React.ComponentType<unknown>>(loader: () => Promise<{ default: T }>) =>
-  lazy(() =>
-    loader().catch((err) => {
-      const msg = String(err?.message || err);
-      const isChunkLoadFailure = /Failed to fetch dynamically imported module|Loading chunk|ChunkLoadError|MIME type|module script/i.test(msg);
-      if (isChunkLoadFailure && typeof window !== 'undefined' && !sessionStorage.getItem('nc_chunk_reload')) {
-        sessionStorage.setItem('nc_chunk_reload', '1');
-        window.location.reload();
-        // Keep React happy: return a never-resolving promise so Suspense shows
-        // the fallback until the reload takes over.
-        return new Promise(() => {});
-      }
-      throw err;
-    })
-  );
+import { Button, FeedbackProvider, Spinner } from './components/ui';
+import { RouteErrorBoundary } from './components/common/RouteErrorBoundary';
 
 // Dashboards pull in TensorFlow, camera and attendance code. Loading them on
 // demand keeps the public landing page small.
-const InstructorDashboard = lazyWithReload(() => import('./components/instructor/InstructorDashboard').then((m) => ({ default: m.InstructorDashboard })));
-const StudentDashboard = lazyWithReload(() => import('./components/student/StudentDashboard').then((m) => ({ default: m.StudentDashboard })));
-const AIModuleDashboard = lazyWithReload(() => import('./components/ai/AIModuleDashboard').then((m) => ({ default: m.AIModuleDashboard })));
-const UIKitShowcase = lazyWithReload(() => import('./features/ui-kit/UIKitShowcase'));
-const MobileAttendanceHandoff = lazyWithReload(() => import('./components/auth/MobileAttendanceHandoff').then((m) => ({ default: m.MobileAttendanceHandoff })));
-const MobileStudentAttendancePortal = lazyWithReload(() => import('./components/attendance/MobileAttendancePortals').then((m) => ({ default: m.MobileStudentAttendancePortal })));
-const MobileTeacherAttendancePortal = lazyWithReload(() => import('./components/attendance/MobileAttendancePortals').then((m) => ({ default: m.MobileTeacherAttendancePortal })));
+const InstructorDashboard = lazy(() => import('./components/instructor/InstructorDashboard').then((m) => ({ default: m.InstructorDashboard })));
+const StudentDashboard = lazy(() => import('./components/student/StudentDashboard').then((m) => ({ default: m.StudentDashboard })));
+const AIModuleDashboard = lazy(() => import('./components/ai/AIModuleDashboard').then((m) => ({ default: m.AIModuleDashboard })));
+const UIKitShowcase = lazy(() => import('./features/ui-kit/UIKitShowcase'));
+const MobileAttendanceHandoff = lazy(() => import('./components/auth/MobileAttendanceHandoff').then((m) => ({ default: m.MobileAttendanceHandoff })));
+const MobileStudentAttendancePortal = lazy(() => import('./components/attendance/MobileAttendancePortals').then((m) => ({ default: m.MobileStudentAttendancePortal })));
+const MobileTeacherAttendancePortal = lazy(() => import('./components/attendance/MobileAttendancePortals').then((m) => ({ default: m.MobileTeacherAttendancePortal })));
 
 const PageFallback = () => (
   <div className="flex min-h-[60vh] items-center justify-center"><Spinner label="Loading…" /></div>
@@ -59,6 +37,7 @@ const AppContent = () => {
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
   const [showAIModule, setShowAIModule] = useState(false);
   const navigate = useNavigate();
+  const { pathname } = useLocation();
 
   const openAuth = (mode: 'signin' | 'signup') => {
     setAuthMode(mode);
@@ -77,6 +56,7 @@ const AppContent = () => {
       <RoleChooser />
 
       <div className="relative z-10">
+        <RouteErrorBoundary pathname={pathname}>
         <Suspense fallback={<PageFallback />}>
         <Routes>
           <Route path="/" element={<Home onLaunchAuth={openAuth} />} />
@@ -121,13 +101,19 @@ const AppContent = () => {
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
         </Suspense>
+        </RouteErrorBoundary>
       </div>
 
       <AnimatePresence>
         {showAIModule && (
-          <Suspense fallback={null}>
-            <AIModuleDashboard onClose={() => setShowAIModule(false)} />
-          </Suspense>
+          <RouteErrorBoundary pathname={pathname} fallback={<div role="alert" className="fixed inset-x-4 top-20 z-[200] mx-auto max-w-sm rounded-card border border-line bg-surface p-5 shadow-dialog">
+            <p className="text-body text-ink">The AI panel could not load. Your current page has not been reloaded.</p>
+            <Button className="mt-3" onClick={() => setShowAIModule(false)}>Close panel</Button>
+          </div>}>
+            <Suspense fallback={null}>
+              <AIModuleDashboard onClose={() => setShowAIModule(false)} />
+            </Suspense>
+          </RouteErrorBoundary>
         )}
       </AnimatePresence>
       
