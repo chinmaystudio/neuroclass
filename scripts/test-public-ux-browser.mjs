@@ -47,6 +47,14 @@ try {
     }
     assert.equal(await page.locator('#main-content').count(),1);
   }
+  await page.goto(base+'/contact');
+  await page.getByRole('heading',{name:'Report harmful AI output or classroom content'}).waitFor();
+  for (const [label,category] of [['Email an AI safety report','AI content'],['Email a classroom safety report','Classroom content or user']]) {
+    const href = await page.getByRole('link',{name:label}).getAttribute('href');
+    assert.equal(href,'mailto:support-fixture@example.invalid?subject='+encodeURIComponent('NeuroClass: Safety report - '+category));
+    assert(!href.includes('body='), 'no automatic content or student metadata');
+  }
+  console.log('Private safety mail links use synthetic recipient and fixed category only; no email sent.');
   await page.goto(base+'/download');
   await page.getByRole('heading',{level:1,name:'Download the NeuroClass mobile app'}).waitFor();
   await page.setViewportSize({width:320,height:700});

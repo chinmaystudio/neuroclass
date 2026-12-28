@@ -4,10 +4,11 @@ import { buttonClasses, Card } from '../../components/ui';
 import { SITE } from '../../config/site';
 import { Prose, PublicPage } from './PublicLayout';
 import { usePageMeta } from './usePageMeta';
+import { contactMailbox as mailbox, reportMailto } from './reportContact';
 
 // Publish only a single, explicitly configured address. Never infer a support
 // address from a repository owner, sign-in account, git author or visitor.
-const mailbox = SITE.contactEmail && /^[^\s@,;?&#<>]+@[^\s@,;?&#<>]+\.[^\s@,;?&#<>]+$/.test(SITE.contactEmail) ? SITE.contactEmail : null;
+
 const requestLink = (subject: string) => 'mailto:' + mailbox + '?subject=' + encodeURIComponent('NeuroClass: ' + subject);
 
 export const AboutPage: React.FC = () => {
@@ -27,6 +28,10 @@ export const ContactPage: React.FC = () => {
       <p className="mt-2 text-body">For a sign-in problem, broken page or accessibility barrier, include the page name, device or browser, what you expected and what happened. The <Link className="text-primary underline" to="/help">help guides</Link> cover joining classes and submitting work.</p>
       {mailbox && <a className={buttonClasses('primary','md','mt-4')} href={requestLink('Product support')}>Email product support</a>}
     </Card>
+    <Card><div id="safety-report" className="scroll-mt-24"><h2 className="text-card font-semibold">Report harmful AI output or classroom content</h2>
+      <p className="mt-2 text-body">If something in NeuroClass is abusive, unsafe, or inappropriate, report it privately for human review. Give the feature, approximate time and a brief description; do not repeat harmful content or send another student’s private information. Do not include exam answers, passwords, face images or location coordinates.</p>
+      {mailbox ? <><div className="mt-4 flex flex-wrap gap-2"><a className={buttonClasses('outline','md')} href={reportMailto('AI content')!}>Email an AI safety report</a><a className={buttonClasses('outline','md')} href={reportMailto('Classroom content or user')!}>Email a classroom safety report</a></div><p className="mt-3 text-support text-ink-2">The link opens an empty email draft with a category subject; nothing is sent automatically. If your device cannot open the mail app, copy the operator address below into your email client. The operator or institution reviews reports and may remove or disable inappropriate content when warranted.</p></> : <p className="mt-3 text-support text-ink-2">A public operator mailbox is not configured yet. Report privately to your teacher or school administrator using your institution’s established safety channel. This website cannot receive or verify a report yet.</p>}
+    </div></Card>
     <Card><h2 className="text-card font-semibold">Privacy, corrections and deletion</h2>
       <p className="mt-2 text-body">Explain whether you want access, a correction, deletion, or to withdraw a permission. Use your account email if practical. We may need to confirm your identity or involve the institution that manages the record. Do not include passwords, one-time codes, identity documents, face images, location coordinates or other students' details.</p>
       {mailbox && <a className={buttonClasses('outline','md','mt-4')} href={requestLink('Privacy request')}>Email a privacy request</a>}

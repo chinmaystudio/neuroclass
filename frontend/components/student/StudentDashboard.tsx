@@ -272,7 +272,7 @@ export const StudentDashboard: React.FC = () => {
   ];
 
   return (
-    <RoleShell roleLabel="Student" sections={sections} activeId={activeSection} onNavigate={setActiveSection} onOpenSettings={() => setActiveSection('settings')}>
+    <RoleShell roleLabel="Student" sections={sections} activeId={activeSection} onNavigate={setActiveSection} onOpenSettings={() => setActiveSection('settings')} hideReportContact={attendancePaused}>
       {hasReturnToApp && (
         <div className="mx-auto max-w-6xl px-4 pt-4 sm:px-6 lg:px-8">
           <a href={returnTo!} className={buttonClasses('outline', 'sm')}>Return to the NeuroClass app</a>

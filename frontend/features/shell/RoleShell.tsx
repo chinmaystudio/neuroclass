@@ -6,6 +6,7 @@ import { useAuth } from '../../context/AuthContext';
 import { cn } from '../../lib/utils';
 import { usePageMeta } from '../public/usePageMeta';
 import { useTheme } from '../../context/ThemeContext';
+import { contactMailbox } from '../public/reportContact';
 
 /** The signed-in app frame shared by the teacher and student portals. */
 export const RoleShell: React.FC<{
@@ -15,8 +16,9 @@ export const RoleShell: React.FC<{
   onNavigate: (id: string) => void;
   onOpenSettings: () => void;
   title?: React.ReactNode;
+  hideReportContact?: boolean;
   children: React.ReactNode;
-}> = ({ roleLabel, sections, activeId, onNavigate, onOpenSettings, title, children }) => {
+}> = ({ roleLabel, sections, activeId, onNavigate, onOpenSettings, title, hideReportContact = false, children }) => {
   const { user, logout } = useAuth();
   usePageMeta({ title: `${roleLabel} portal`, noindex: true });
   const { theme, toggleTheme } = useTheme();
@@ -38,6 +40,7 @@ export const RoleShell: React.FC<{
       onNavigate={(item: NavItemDef) => onNavigate(item.id)}
       footer={
         <div className="flex flex-col gap-0.5">
+          {!hideReportContact && contactMailbox && <button type="button" data-ui="support-report" onClick={() => navigate('/contact#safety-report')} className="focus-ring flex min-h-10 w-full items-center gap-3 rounded-control px-3 text-left text-button font-medium text-ink hover:bg-surface-2">Report harmful content</button>}
           <button type="button" data-ui="nav-item" onClick={() => navigate('/')} className="focus-ring flex h-10 w-full items-center gap-3 rounded-r-full rounded-l-control pl-3 pr-4 text-left text-button font-medium text-ink hover:bg-surface-2">
             <IconHome size={20} className="text-ink-2" /> Home page
           </button>
