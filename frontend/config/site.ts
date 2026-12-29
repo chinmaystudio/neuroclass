@@ -11,8 +11,8 @@ export const SITE = {
   /** Canonical origin, no trailing slash. Set VITE_SITE_URL when a custom domain is added. */
   url: (clean(env.VITE_SITE_URL) ?? 'https://neuroclass.pages.dev').replace(/\/+$/, ''),
   description: 'NeuroClass brings classrooms, auto-graded and proctored tests, assignments and verified attendance together for teachers and students.',
-  /** Shown on the Contact and legal pages when set. */
-  contactEmail: clean(env.VITE_CONTACT_EMAIL),
+  /** Public project support mailbox designated by the owner; deployments may override it. */
+  contactEmail: clean(env.VITE_CONTACT_EMAIL) ?? 'smart.attend@gmail.com',
   /** Operator name shown in the legal pages. */
   operator: clean(env.VITE_SITE_OPERATOR) ?? 'NeuroClass team',
   /** AdSense publisher client id (ca-pub-…) and display slot. Ads stay off until both are set. */
