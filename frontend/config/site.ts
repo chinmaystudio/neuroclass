@@ -12,7 +12,7 @@ export const SITE = {
   url: (clean(env.VITE_SITE_URL) ?? 'https://neuroclass.pages.dev').replace(/\/+$/, ''),
   description: 'NeuroClass brings classrooms, auto-graded and proctored tests, assignments and verified attendance together for teachers and students.',
   /** Public project support mailbox designated by the owner; deployments may override it. */
-  contactEmail: clean(env.VITE_CONTACT_EMAIL) ?? 'smart.attend@gmail.com',
+  contactEmail: clean(env.VITE_CONTACT_EMAIL) ?? 'contact.neuroclass@gmail.com',
   /** Operator name shown in the legal pages. */
   operator: clean(env.VITE_SITE_OPERATOR) ?? 'NeuroClass team',
   /** AdSense publisher client id (ca-pub-…) and display slot. Ads stay off until both are set. */
