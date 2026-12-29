@@ -45,3 +45,8 @@
 /local-runner/v1/*
   Cache-Control: public, max-age=86400
   X-Robots-Tag: noindex, nofollow
+
+/auth/recovery
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-store
+  Referrer-Policy: no-referrer

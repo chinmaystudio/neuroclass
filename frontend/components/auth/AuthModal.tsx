@@ -159,6 +159,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSelectR
           <Field label="Password" required hint={isSignup ? 'At least 6 characters.' : undefined}>
             <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={isSignup ? 'new-password' : 'current-password'} required minLength={6} />
           </Field>
+          {!isSignup && <a className="focus-ring self-end rounded-control text-support font-medium text-primary hover:underline" href="/auth/recovery">Forgot your password?</a>}
           {error && <InfoCard tone="danger">{error}</InfoCard>}
           <Button type="submit" size="lg" disabled={isSignup && !termsAccepted} loading={loading} className="w-full">{isSignup ? 'Create account' : 'Sign in'}</Button>
           <div className="flex flex-wrap items-center justify-between gap-2 text-support text-ink-2">

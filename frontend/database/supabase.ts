@@ -32,9 +32,16 @@ export const supabase = createClient(
     auth: {
       persistSession: true,
       autoRefreshToken: true,
-      detectSessionInUrl: true,
+      detectSessionInUrl: typeof window === 'undefined' || window.location.pathname !== '/auth/recovery',
       // PKCE is the recommended OAuth flow for browser apps (Google sign-in).
       flowType: 'pkce',
     },
   }
 );
+
+// Separately scoped SDK client: no ordinary portal session is promoted to a recovery session.
+export function createRecoveryAuthClient(storage: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }, storageKey: string) {
+  return createClient(supabaseUrl, supabaseKey, {
+    auth: { storage, storageKey, persistSession: true, autoRefreshToken: false, detectSessionInUrl: false, flowType: 'pkce' },
+  });
+}

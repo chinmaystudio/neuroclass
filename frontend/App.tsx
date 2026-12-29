@@ -5,6 +5,7 @@ import { AuthProvider } from './context/AuthContext';
 import Navbar from './components/common/Navbar';
 import { Landing } from './features/landing/Landing';
 import { AuthCallbackPage, RoleChooser } from './features/auth/GoogleAuth';
+import { PasswordRecoveryPage } from './features/auth/PasswordRecoveryPage';
 import { AboutPage, ContactPage, NotFoundPage, PrivacyPage, TermsPage } from './features/public/InfoPages';
 import { DownloadPage } from './features/public/DownloadPage';
 import { GuidePage, HelpIndexPage } from './features/public/HelpPages';
@@ -128,18 +129,16 @@ const AppContent = () => {
   );
 };
 
+function AppRoot() {
+  const { pathname } = useLocation();
+  if (pathname === '/auth/recovery') {
+    return <ThemeProvider><FeedbackProvider><PasswordRecoveryPage /></FeedbackProvider></ThemeProvider>;
+  }
+  return <AuthProvider><ThemeProvider><FeedbackProvider><AppContent /></FeedbackProvider></ThemeProvider></AuthProvider>;
+}
+
 function App() {
-  return (
-    <BrowserRouter>
-      <AuthProvider>
-        <ThemeProvider>
-          <FeedbackProvider>
-            <AppContent />
-          </FeedbackProvider>
-        </ThemeProvider>
-      </AuthProvider>
-    </BrowserRouter>
-  );
+  return <BrowserRouter><AppRoot /></BrowserRouter>;
 }
 
 export default App;
