@@ -50,3 +50,7 @@
   X-Robots-Tag: noindex, nofollow
   Cache-Control: no-store
   Referrer-Policy: no-referrer
+
+# Public IndexNow verification file; do not index it as content.
+/indexnow-verification.txt
+  X-Robots-Tag: noindex
