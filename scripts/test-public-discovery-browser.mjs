@@ -17,11 +17,11 @@ try {
   const graph=()=>page.locator('#neuroclass-public-structured-data').textContent().then(JSON.parse);
   const canonical=()=>page.locator('link[rel="canonical"]').getAttribute('href');
   await page.goto(base+'/');
-  await page.getByRole('heading',{level:1,name:/NeuroClass/}).waitFor();
+  await page.getByRole('heading',{level:1,name:/NeuroClass AI Classroom/}).waitFor();
   await page.waitForFunction(()=>document.querySelector('#neuroclass-public-structured-data')?.textContent?.includes('WebApplication'));
   const initial=await graph();
   const website=initial['@graph'].find(x=>x['@type']==='WebSite');
-  assert(website.name==='NeuroClass');
+  assert(website.name==='NeuroClass');assert(website.alternateName.includes('NeuroClass AI Classroom'));
   const host=new URL(website.url).origin;
   assert.equal(await canonical(),host+'/');
   await page.getByRole('link',{name:'Use an AI-assisted classroom',exact:true}).click();

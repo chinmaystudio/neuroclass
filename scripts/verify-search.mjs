@@ -47,7 +47,7 @@ for (const u of locs) {
 }
 const home=publicGraph(file('index.html'))['@graph'];
 for(const type of ['WebPage','WebSite','WebApplication','Organization']) assert.equal(home.filter(x=>x['@type']===type).length,1,'missing/duplicate '+type);
-const app=home.find(x=>x['@type']==='WebApplication'); assert.equal(app.name,'NeuroClass'); assert.equal(app.url,host+'/');
+assert(home.find(x=>x['@type']==='WebSite').alternateName.includes('NeuroClass AI Classroom'));assert(file('index.html').includes('NeuroClass AI Classroom'));assert(file('about.html').includes('AlgoVerse 2026') && file('about.html').includes('github.com/chinmaystudio/neuroclass')); const app=home.find(x=>x['@type']==='WebApplication'); assert.equal(app.name,'NeuroClass'); assert.equal(app.url,host+'/');
 assert(!('aggregateRating' in app) && !('offers' in app),'do not invent software ratings or prices');
 const llms=file('llms.txt');
 const llmsLinks=[...llms.matchAll(/\]\((https:\/\/[^)]+)\):/g)].map(m=>m[1]);

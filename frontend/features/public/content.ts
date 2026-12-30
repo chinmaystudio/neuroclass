@@ -427,11 +427,11 @@ export const GUIDES: Guide[] = [
 export type PublicRoute = { path: string; title: string; description: string; changefreq: 'weekly' | 'monthly' | 'yearly'; priority: number };
 
 export const PUBLIC_ROUTES: PublicRoute[] = [
-  { path: '/', title: 'NeuroClass: AI-assisted classroom, online tests and coding assignments', description: 'NeuroClass is a classroom learning management web app for teachers and students with online tests, a browser coding IDE, assignments, attendance, AI tutoring and role-scoped MCP tools.', changefreq: 'weekly', priority: 1 },
+  { path: '/', title: 'NeuroClass AI Classroom | Online Tests, Assignments & Coding IDE', description: 'NeuroClass AI Classroom from Pune, India: create tests, coding assessments and assignments, manage classes and attendance, and use AI tools with teacher review.', changefreq: 'weekly', priority: 1 },
   { path: '/download', title: 'Download the NeuroClass mobile app', description: 'Check official NeuroClass app availability for Android and iPhone, or use the classroom website on your phone.', changefreq: 'monthly', priority: 0.7 },
   { path: '/help', title: 'Help and guides', description: 'Step-by-step guides for teachers and students: classrooms, tests, proctoring, attendance and results.', changefreq: 'monthly', priority: 0.8 },
   ...GUIDES.map((g) => ({ path: `/help/${g.slug}`, title: g.title, description: g.description, changefreq: 'monthly' as const, priority: 0.7 })),
-  { path: '/about', title: 'About NeuroClass', description: 'Learn what NeuroClass is, who it is for, its AI-assisted classroom and coding assessment workflows, and how role permissions and teacher review work.', changefreq: 'monthly', priority: 0.6 },
+  { path: '/about', title: 'About NeuroClass AI Classroom', description: 'Meet the independent student-led NeuroClass project from Pune, India, and explore its classroom, assessment, coding IDE and teacher-reviewed AI workflows.', changefreq: 'monthly', priority: 0.6 },
   { path: '/contact', title: 'Contact', description: 'How to reach the NeuroClass team for support, privacy requests and feedback.', changefreq: 'yearly', priority: 0.5 },
   { path: '/privacy', title: 'Privacy policy', description: 'What NeuroClass collects, why, who processes it, how long it is kept, cookies and advertising, and your choices.', changefreq: 'yearly', priority: 0.4 },
   { path: '/terms', title: 'Terms of service', description: 'The terms for using NeuroClass as a teacher or student.', changefreq: 'yearly', priority: 0.4 },

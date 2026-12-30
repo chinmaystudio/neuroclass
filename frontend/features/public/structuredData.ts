@@ -17,7 +17,7 @@ export function publicStructuredData(site: string, path: string, operator?: stri
   ];
   if (path === '/') {
     nodes.push(
-      { '@type': 'WebSite', '@id': website, name: 'NeuroClass', url: home,
+      { '@type': 'WebSite', '@id': website, name: 'NeuroClass', alternateName: ['NeuroClass AI Classroom', 'NeuroClass AI', new URL(home).hostname], url: home,
         inLanguage: 'en', publisher: { '@id': organization } },
       { '@type': 'Organization', '@id': organization, name: publisher,
         url: home, logo: site + '/logo.png' },

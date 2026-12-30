@@ -1,6 +1,8 @@
-# NeuroClass
+# NeuroClass AI Classroom
 
 NeuroClass is an AI-assisted classroom platform: classrooms with join codes, Face ID attendance, classroom materials with an AI tutor, **classroom-specific tests with AI proctoring**, a **built-in coding IDE** for programming exams and assignments, and **assignment management**.
+
+**Official website:** [neuroclass.pages.dev](https://neuroclass.pages.dev/) · [About NeuroClass](https://neuroclass.pages.dev/about) · [Classroom guides](https://neuroclass.pages.dev/help).
 
 This repository is the single, consolidated codebase. The former standalone `test_creation` portal has been merged in (see [docs/IMPLEMENTATION_REPORT.md](docs/IMPLEMENTATION_REPORT.md)); it is no longer deployed separately.
 

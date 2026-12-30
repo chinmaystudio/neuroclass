@@ -32,12 +32,12 @@ export const Landing: React.FC<{ onSignIn: () => void; onSignUp: () => void }> =
       <div>
         <Badge tone="primary">For teachers and students</Badge>
         <h1 className="mt-4 text-[2.5rem] font-semibold leading-[1.15] tracking-tight text-ink sm:text-[3rem]">
-          NeuroClass: your AI-assisted classroom, tests and coding IDE
+          NeuroClass AI Classroom: online tests, assignments and coding IDE
         </h1>
         <p className="mt-4 max-w-xl text-[1.0625rem] leading-7 text-ink-2">
           NeuroClass is a classroom learning management web app for teachers and students. Manage assignments, online exams, a browser coding IDE and attendance; use an AI tutor with classroom materials or connect compatible AI clients through Model Context Protocol (MCP).
         </p>
-        <div className="mt-8 flex flex-wrap gap-3">
+        <p className="mt-4 text-support text-ink-2">An independent student-led project from Pune, India. <Link className="text-primary underline focus-ring" to="/about">Meet the team behind NeuroClass</Link>.</p><div className="mt-8 flex flex-wrap gap-3">
           <Button size="lg" onClick={onSignUp}>Create an account</Button>
           <Button size="lg" variant="outline" onClick={onSignIn}>Sign in</Button>
           <Link to="/download" className={buttonClasses('secondary', 'lg')}>Get the mobile app</Link>
