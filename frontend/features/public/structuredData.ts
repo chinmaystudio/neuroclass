@@ -1,4 +1,4 @@
-import { PUBLIC_ROUTES } from './content';
+import { OFFICIAL_YOUTUBE_CHANNEL, PUBLIC_ROUTES } from './content';
 
 /** Shared build-time and client-side graph. Only facts visible on the public
  * site; no invented ratings, pricing, affiliations or user records. */
@@ -20,7 +20,7 @@ export function publicStructuredData(site: string, path: string, operator?: stri
       { '@type': 'WebSite', '@id': website, name: 'NeuroClass', alternateName: ['NeuroClass AI Classroom', 'NeuroClass AI', new URL(home).hostname], url: home,
         inLanguage: 'en', publisher: { '@id': organization } },
       { '@type': 'Organization', '@id': organization, name: publisher,
-        url: home, logo: site + '/logo.png' },
+        url: home, logo: site + '/logo.png', sameAs: [OFFICIAL_YOUTUBE_CHANNEL] },
       { '@type': 'WebApplication', '@id': software, name: 'NeuroClass',
         url: home, image: site + '/logo.png', applicationCategory: 'EducationalApplication',
         description: route.description, publisher: { '@id': organization },

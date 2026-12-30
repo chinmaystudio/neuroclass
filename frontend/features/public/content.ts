@@ -7,6 +7,8 @@
 export type Section = { heading: string; paragraphs?: string[]; steps?: string[]; bullets?: string[] };
 export type Guide = { slug: string; title: string; description: string; audience: 'Teachers' | 'Students' | 'Everyone'; minutes: number; sections: Section[] };
 
+export const OFFICIAL_YOUTUBE_CHANNEL = 'https://www.youtube.com/@NeuroClassAIClassroom';
+
 export const GUIDES: Guide[] = [
   {
     slug: 'engineering-college-internal-assessments-india',
