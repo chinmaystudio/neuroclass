@@ -6,6 +6,8 @@ import { BookOpen, GraduationCap } from '../../components/ui/icons-compat';
 import { PublicPage } from '../public/PublicLayout';
 import { SignupTerms } from '../public/SignupTerms';
 import { usePageMeta } from '../public/usePageMeta';
+import { supabase } from '../../database/supabase';
+import { DESKTOP_OAUTH_RECEIVER_ENABLED, registerDesktopOAuthReceiver } from './nativeOAuthHandoff';
 
 /** Google's own mark (multicolour "G"), as Google's sign-in branding requires. */
 export const GoogleMark: React.FC<{ size?: number }> = ({ size = 18 }) => (
@@ -26,6 +28,18 @@ export const AuthCallbackPage: React.FC = () => {
   const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
   const oauthError = params.get('error') || hash.get('error') || params.get('error_code') || hash.get('error_code') || (params.has('error_description') || hash.has('error_description') ? 'oauth_error' : null);
   const [timedOut, setTimedOut] = React.useState(false);
+  const isDesktopCallback = window.location.href === 'https://neuroclass.pages.dev/auth/callback?desktop=1';
+  const [desktopOutcome,setDesktopOutcome]=React.useState<'waiting'|'received'|'failed'>('waiting');
+  React.useEffect(()=>{
+    if(!isDesktopCallback || !DESKTOP_OAUTH_RECEIVER_ENABLED)return;
+    return registerDesktopOAuthReceiver({
+      enabled:DESKTOP_OAUTH_RECEIVER_ENABLED,url:window.location.href,
+      target:window,dataset:document.documentElement.dataset,
+    },async code=>{
+      const {data,error}=await supabase.auth.exchangeCodeForSession(code);
+      return !error && !!data.session && !!data.user;
+    },ok=>setDesktopOutcome(ok?'received':'failed'));
+  },[isDesktopCallback]);
 
   React.useEffect(() => {
     const t = window.setTimeout(() => setTimedOut(true), 15_000);
@@ -33,16 +47,17 @@ export const AuthCallbackPage: React.FC = () => {
   }, []);
 
   React.useEffect(() => {
-    if (!oauthError && !loading && user && userRole) navigate(`/${userRole}`, { replace: true });
-  }, [loading, user, userRole, navigate, oauthError]);
+    if (!oauthError && (!isDesktopCallback || desktopOutcome === 'received') && !loading && user && userRole) navigate(`/${userRole}`, { replace: true });
+  }, [loading, user, userRole, navigate, oauthError, isDesktopCallback, desktopOutcome]);
 
-  if (oauthError || (timedOut && !user)) {
+  if ((isDesktopCallback && (!DESKTOP_OAUTH_RECEIVER_ENABLED || desktopOutcome === 'failed' || (timedOut && desktopOutcome !== 'received'))) || oauthError || (timedOut && !user)) {
     return (
       <PublicPage title="Sign-in didn’t finish" intro={oauthError === 'access_denied' ? 'Google sign-in was cancelled or access was denied. No role was assigned.' : 'The sign-in did not produce a usable session. Restart sign-in in the same browser and tab, or use email and password.'}>
         <Link to="/" className={buttonClasses('primary')}>Back to the home page</Link>
       </PublicPage>
     );
   }
+  if (isDesktopCallback && desktopOutcome !== 'received') return <div className="flex min-h-screen items-center justify-center bg-canvas pt-16"><Spinner label="Waiting for desktop sign-in…" /></div>;
   if (user && !needsRole && (roleError || (timedOut && loading))) {
     return <PublicPage title="Your account role hasn't loaded" intro={roleError || 'Google sign-in returned, but the classroom profile is taking longer than expected.'}><Button onClick={() => void refreshAuth()}>Retry account lookup</Button></PublicPage>;
   }
