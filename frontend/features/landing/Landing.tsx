@@ -146,6 +146,7 @@ export const Landing: React.FC<{ onSignIn: () => void; onSignUp: () => void }> =
         <li><Link className="focus-ring font-semibold text-primary underline" to="/help/choosing-assessment-formats">Compare quiz, written, coding and file formats</Link><p className="mt-1 text-support text-ink-2">Match the response format and grading method to your lesson.</p></li>
       </ul>
     </section>
+    <p className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 text-body text-ink-2">Teaching in an Indian engineering college? <Link className="font-semibold text-primary underline focus-ring" to="/help/engineering-college-internal-assessments-india">Plan an internal assessment or coding practical</Link>.</p>
     {/* Call to action */}
     <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
       <ClassroomBanner className="rounded-card px-6 py-10 sm:px-10">

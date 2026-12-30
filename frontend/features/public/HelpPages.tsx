@@ -34,6 +34,7 @@ export const GuidePage: React.FC = () => {
   usePageMeta(guide ? { title: guide.title, description: guide.description, path: `/help/${guide.slug}`, type: 'article' } : { title: 'Page not found', noindex: true });
   if (!guide) return <NotFoundPage />;
   const related: Record<string, string[]> = {
+    'engineering-college-internal-assessments-india': ['creating-a-test','coding-exams-in-the-browser','classroom-assignments'],
     'agentic-classroom': ['mcp-integration','classroom-assignments','getting-started-teachers'],
     'classroom-assignments': ['choosing-assessment-formats','coding-exams-in-the-browser','getting-started-students'],
     'mcp-integration': ['agentic-classroom','getting-started-teachers','creating-a-test'],

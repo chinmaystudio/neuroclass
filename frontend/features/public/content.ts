@@ -9,6 +9,52 @@ export type Guide = { slug: string; title: string; description: string; audience
 
 export const GUIDES: Guide[] = [
   {
+    slug: 'engineering-college-internal-assessments-india',
+    title: 'Online internal assessments and coding practicals for Indian engineering colleges',
+    description: 'A practical NeuroClass workflow for B.Tech and diploma faculty: plan an internal test, check a programming lab, collect assignments and review marks fairly.',
+    audience: 'Teachers',
+    minutes: 6,
+    sections: [
+      {
+        heading: 'Plan an internal assessment around the learning outcome',
+        paragraphs: [
+          'A class test, programming practical and lab assignment measure different skills. For example, a first-year programming class might use a short objective test to check loops and functions, a timed coding task to test implementation, and a lab-record assignment to assess explanation and documentation. Treat these as examples, not a university-prescribed marking scheme.',
+          'NeuroClass is an independent AI-assisted classroom platform developed in Pune, India. It is not affiliated with an examination board, AICTE, or a university. Follow the course and institution rules for marks, examination integrity and accessibility.'
+        ]
+      },
+      {
+        heading: 'Example: a 25-mark programming practical',
+        bullets: [
+          '5 marks: short conceptual questions on the topic.',
+          '15 marks: one coding task with clear input, output, constraints and examples. Try sample cases before publishing; configure trusted hidden-case grading if available or review code manually.',
+          '5 marks: an explanation of the approach and limitations, reviewed by the teacher.'
+        ],
+        paragraphs: ['Explain the rubric before the test. Keep practice samples separate from hidden grading cases. Do not treat browser-only previews as trusted final grades. If the judge is unavailable, communicate a fair manual-review or rescheduling plan.']
+      },
+      {
+        heading: 'Prepare a classroom test in NeuroClass',
+        steps: [
+          'Create a classroom for the subject or lab batch and share its join code with enrolled students.',
+          'Create the test, choose question types and enter the marking scheme, start time and duration. Confirm the displayed schedule with students in Indian Standard Time (IST).',
+          'Preview the test from a synthetic practice account and verify supported coding languages and sample cases before relying on automatic grading.',
+          'Explain any identity or proctoring checks and permitted resources before the attempt. Arrange an institution-approved alternative for students who cannot use a camera or compatible device.',
+          'Publish only when the instructions, timing and grading method are final. Use the teacher monitor to review attempts and release marks after reviewing exceptions.'
+        ]
+      },
+      {
+        heading: 'Handle connectivity and device limitations fairly',
+        paragraphs: [
+          'For computer-lab practicals, test the network and browsers on a small practice batch first. Tell students to check the save and submission acknowledgment. If a connection drops, reconnect and verify the saved state before continuing or resubmitting.',
+          'Do not automatically penalise students for a failed upload, camera issue or network interruption. Review the relevant attempt and use a correction, manual review or make-up assessment under your institution rules.'
+        ]
+      },
+      {
+        heading: 'Use assignments for lab records and project submissions',
+        paragraphs: ['Set a due date and a clear submission format. For a lab record, request the program, explanation and permitted files rather than asking students to copy the sample answer. For a team project, tell students what must be submitted individually and what is shared group work. Review the submissions and give feedback before releasing results.']
+      }
+    ]
+  },
+  {
     slug: 'agentic-classroom',
     title: 'AI-assisted classroom management with NeuroClass',
     description: 'Understand the NeuroClass agentic classroom workflow: class materials, cited AI tutoring, teacher-managed assessments and role-scoped MCP connections.',
