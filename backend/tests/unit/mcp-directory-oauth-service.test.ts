@@ -35,6 +35,12 @@ describe('Claude scoped OAuth grant service (isolated fake database)',()=>{
    await expect(issueDirectoryCode(user,{...query,redirect_uri:'https://attacker.invalid'},resource)).rejects.toThrow();
    expect(insert).not.toHaveBeenCalled();
  });
+ it('rejects student management/records consent and strips teacher scopes on role downgrade',async()=>{
+ roleOfUser.mockResolvedValue('student');
+ await expect(issueDirectoryCode(user,{...query,scope:'classrooms:read teacher:manage teacher:records'},resource)).rejects.toMatchObject({status:403});
+ grant.scopes=['classrooms:read','teacher:manage','teacher:records'];profile.role='student';
+ expect(await resolveDirectoryGrant(createDirectorySecret('nc_access_'),resource)).toMatchObject({scopes:['classrooms:read']});
+ });
  it('exchanges only the bound code via the atomic RPC; no raw secrets in DB arguments',async()=>{
    const code=createDirectorySecret('nc_code_');
    const res=await exchangeDirectoryCode({client_id:query.client_id,redirect_uri:query.redirect_uri,resource,code,code_verifier:verifier},resource);

@@ -9,6 +9,8 @@ const descriptions:Record<string,string>={
   'classrooms:read':'See classroom names and subjects you can access (no rosters or join codes).',
   'assessments:read':'See test and assignment titles, schedules and statuses (no marks, answers or submissions).',
   'drafts:write':'Create unpublished test and assignment drafts for your review (teacher accounts only).',
+  'teacher:manage':'Manage your own classrooms and assessments, including questions, answer keys, coding test cases, publishing, closing and archiving. Publishing may email students.',
+  'teacher:records':'View names, roll numbers, submitted answers, scores and feedback for your students; grade and release results. This shares education records with the selected AI provider. No biometric data or private draft student work is shared.',
 };
 export default function DirectoryConsentPage(){
   usePageMeta({title:'Connect NeuroClass AI tools',noindex:true});
@@ -41,10 +43,10 @@ export default function DirectoryConsentPage(){
         <p>Signed in as <strong>{user.email}</strong>.</p>
         <h2 className="font-semibold">{client?.label ?? "AI client"} is requesting</h2>
         <ul className="list-disc space-y-2 pl-6">{scopes.map(s=><li key={s}>{descriptions[s]}</li>)}</ul>
-        <p className="text-support text-ink-2">You can disconnect this connection later. No tool can publish exams, access private grades or face data, or act outside your classroom permissions.</p>
-        {userRole!=='teacher'&&scopes.includes('drafts:write')&&<InfoCard tone="info" title="Teacher permission requested">This student account cannot authorize draft-writing. Decline and connect with a read-only scope.</InfoCard>}
+        <p className="text-support text-ink-2">You can revoke access later. Only the permissions listed above are granted. The AI cannot access other teachers’ classrooms or biometric data; review its proposed changes before approving them.</p>
+        {userRole!=='teacher'&&scopes.some(s=>s==='drafts:write'||s.startsWith('teacher:'))&&<InfoCard tone="info" title="Teacher permission requested">This student account cannot authorize teacher management or student-record access. Decline and connect with a read-only scope.</InfoCard>}
         {error&&<p role="alert" className="text-danger-ink">{error}</p>}
-        <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={busy} onClick={()=>void consent(false)}>Decline</Button><Button loading={busy} disabled={!userRole||(userRole!=='teacher'&&scopes.includes('drafts:write'))} onClick={()=>void consent(true)}>Allow connection</Button></div>
+        <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={busy} onClick={()=>void consent(false)}>Decline</Button><Button loading={busy} disabled={!userRole||(userRole!=='teacher'&&scopes.some(s=>s==='drafts:write'||s.startsWith('teacher:')))} onClick={()=>void consent(true)}>Allow connection</Button></div>
       </div>}
     </div>
   </main>

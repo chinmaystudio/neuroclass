@@ -19,7 +19,8 @@ describe('directory tool scopes and disclosure',()=>{
   expect(callTool).not.toHaveBeenCalled();
  });
  it('does not offer high-impact operations',async()=>{
-  for(const t of ['grade_attempt','publish_test','get_classroom','get_test_results','release_test_results','grade_submission','join_classroom']) await expect(callDirectoryTool(grant,t,{})).rejects.toMatchObject({status:404});
+  for(const t of ['grade_attempt','publish_test','get_classroom','get_test_results','release_test_results','grade_submission']) await expect(callDirectoryTool({user,scopes:['classrooms:read','assessments:read']},t,{})).rejects.toMatchObject({status:403});
+  await expect(callDirectoryTool(grant,'join_classroom',{})).rejects.toMatchObject({status:404});
   expect(callTool).not.toHaveBeenCalled();
  });
  it('denies teacher action to student',async()=>{

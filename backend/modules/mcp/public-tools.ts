@@ -7,8 +7,9 @@ import { z } from 'zod';
 import { ApiError, parse, forbidden, type AuthedUser } from '../core/http';
 import { questionInputSchema } from '../assessments/domain';
 import { callTool, roleOfUser } from './tools';
+import { MANAGEMENT_SCOPES, managementDefinitions, isManagementTool, callManagementTool } from './teacher-management';
 
-export const DIRECTORY_SCOPES = ['classrooms:read', 'assessments:read', 'drafts:write'] as const;
+export const DIRECTORY_SCOPES = ['classrooms:read', 'assessments:read', 'drafts:write', ...MANAGEMENT_SCOPES] as const;
 type Scope = typeof DIRECTORY_SCOPES[number];
 type Role = 'teacher' | 'student';
 export type DirectoryGrant = { user: AuthedUser; scopes: readonly Scope[] };
@@ -74,12 +75,12 @@ const TOOLS: readonly Tool[] = [
   { name:'create_test_draft', description:'Teacher only. Create a new unpublished test with questions. Review it on NeuroClass before publishing. Will not notify students, publish, grade, or change an existing exam.', inputSchema:obj({classroom_id:idSchema,title:string(250),durationMinutes:{type:'integer',minimum:1,maximum:600},examMode:{type:'string',enum:['standard','coding']},instructions:string(10000),questions:{type:'array',minItems:1,maxItems:50,items:schemaQuestion}},['classroom_id','title','durationMinutes','questions']), annotations:annotation('Create unpublished test draft',false), scope:'drafts:write', roles:teachers },
   { name:'create_assignment_draft', description:'Teacher only. Create a new unpublished text, file, or document assignment. Review and publish it on NeuroClass. Does not notify students or grade work.', inputSchema:obj({classroom_id:idSchema,title:string(250),description:string(5000),instructions:string(10000),assignmentType:{type:'string',enum:['text','file','document']},totalMarks:{type:'number',minimum:0,maximum:1000},dueAt:{type:'string',format:'date-time'}},['classroom_id','title']), annotations:annotation('Create unpublished assignment draft',false), scope:'drafts:write', roles:teachers },
 ];
-export function directoryTools() {
-  return TOOLS.map(({scope,roles,...definition}) => ({
+export function directoryTools(scopes: readonly string[] = [], role: string | null = null) {
+  return [...TOOLS.map(({scope,roles,...definition}) => ({
     ...definition,
     _meta:{securitySchemes:[{type:'oauth2',scopes:[scope]}]},
     securitySchemes:[{type:'oauth2',scopes:[scope]}],
-  }));
+  })),...managementDefinitions(scopes,role)];
 }
 function record(input:unknown):Json {
   return input !== null && typeof input === 'object' && !Array.isArray(input) ? input as Json : {};
@@ -99,6 +100,7 @@ function rows(input:unknown,keys:readonly string[]) {
 const testKeys=['id','classroomId','title','subject','status','availability','durationMinutes','totalMarks','scheduledStart','scheduledEnd','examMode'];
 const assignmentKeys=['id','classroomId','title','status','assignmentType','availableFrom','dueAt','totalMarks'];
 export async function callDirectoryTool(grant:DirectoryGrant,name:string,raw:unknown):Promise<Json> {
+  if(isManagementTool(name))return callManagementTool(grant.user,await roleOfUser(grant.user),grant.scopes,name,raw);
   const tool=TOOLS.find(x=>x.name===name);
   if(!tool) throw new ApiError(404,'Tool unavailable in directory connector.');
   if(!grant.scopes.includes(tool.scope)) throw forbidden('This connection has not granted the required scope.');

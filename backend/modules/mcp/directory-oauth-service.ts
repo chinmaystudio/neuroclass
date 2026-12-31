@@ -32,7 +32,7 @@ export async function issueDirectoryCode(user:AuthedUser,request:unknown,resourc
   const authorization=authorizeDirectoryQuery(request,clients,resource);
   const role=await roleOfUser(user);
   if(!role) throw forbidden('Choose your NeuroClass role before connecting.');
-  if(role!=='teacher' && authorization.scopes.includes('drafts:write')) throw forbidden('Student accounts cannot grant draft-writing permission.');
+  if(role!=='teacher' && authorization.scopes.some(s=>s==='drafts:write'||s.startsWith('teacher:'))) throw forbidden('Student accounts cannot grant teacher permissions.');
   const code=createDirectorySecret('nc_code_');
   const {error}=await db().from('nc_mcp_oauth_grants').insert({
     user_id:user.id,client_id:authorization.clientId,redirect_uri:authorization.redirectUri,resource:authorization.resource,
@@ -76,7 +76,7 @@ export async function resolveDirectoryGrant(token:string,resource:string):Promis
   if(profileError) throw new ApiError(503,'Connector authentication is temporarily unavailable.','unavailable');
   if(!profile||profile.uid!==r.user_id||!['teacher','student'].includes(profile.role))return null;
   const user:AuthedUser={id:profile.uid,email:profile.email??null,user:{id:profile.uid,email:profile.email,aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{role:profile.role},created_at:''} as User};
-  return {user,scopes:r.scopes.filter((scope: DirectoryScope)=>profile.role==='teacher'||scope!=='drafts:write')};
+  return {user,scopes:r.scopes.filter((scope: DirectoryScope)=>profile.role==='teacher'||(scope!=='drafts:write'&&!scope.startsWith('teacher:')))};
 }
 export async function revokeDirectoryGrant(user:AuthedUser,id:string) {
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))throw badRequest('Invalid connection.');

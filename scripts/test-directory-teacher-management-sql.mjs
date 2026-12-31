@@ -1,0 +1,36 @@
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+const require=createRequire(resolve(process.env.NC_PGLITE_SANDBOX,'package.json'));
+const {PGlite}=require('@electric-sql/pglite');
+const pg=new PGlite();
+const migration=await readFile(new URL('../supabase/migrations/20261231000200_directory_teacher_management_candidate.sql',import.meta.url),'utf8');
+const initial=await readFile(new URL('../supabase/migrations/20261231000100_directory_oauth_candidate.sql',import.meta.url),'utf8');
+const user='00000000-0000-4000-8000-000000000081', other='00000000-0000-4000-8000-000000000082', classroom='00000000-0000-4000-8000-000000000091', test='00000000-0000-4000-8000-000000000092';
+try {
+ await pg.exec("CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS; CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY); CREATE TABLE public.users(uid text primary key,role text); CREATE TABLE public.classrooms(id uuid primary key,user_id text); CREATE TABLE public.tests(id uuid primary key,classroom_id uuid,exam_mode text,status text,total_marks numeric,questions jsonb default '[]',updated_at timestamptz); CREATE TABLE public.attempts(id uuid primary key default gen_random_uuid(), test_id uuid); CREATE TABLE public.test_questions(id uuid primary key default gen_random_uuid(),test_id uuid references public.tests on delete cascade,position int,type text,prompt text not null,options jsonb,answer_key jsonb,marks numeric check(marks between 0 and 1000),negative_marks numeric,explanation text,coding jsonb,unique(test_id,position)); CREATE TABLE public.coding_test_cases(id uuid primary key default gen_random_uuid(),question_id uuid references public.test_questions on delete cascade,position int,input text,expected_output text,is_hidden boolean,weight numeric check(weight>0 and weight<=100)); GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO service_role;");
+ await pg.query('INSERT INTO auth.users VALUES($1),($2)',[user,other]);
+ await pg.query("INSERT INTO public.users VALUES($1,'teacher'),($2,'student')",[user,other]);
+ await pg.query('INSERT INTO public.classrooms VALUES($1,$2)',[classroom,user]);
+ await pg.query("INSERT INTO public.tests(id,classroom_id,exam_mode,status,total_marks) VALUES($1,$2,'coding','draft',0)",[test,classroom]);
+ await pg.exec(initial);
+ const insertGrant=async(scopes,hash)=>pg.query("INSERT INTO public.nc_mcp_oauth_grants(user_id,client_id,redirect_uri,resource,scopes,code_hash,code_challenge,code_expires_at,expires_at) VALUES($1,'neuroclass-claude','https://claude.ai/api/mcp/auth_callback','https://fixture.invalid/api/mcp/directory',$2,$3,$4,now()+interval '5 min',now()+interval '30 days')",[user,scopes,hash.repeat(64),'A'.repeat(43)]);
+ await insertGrant(['classrooms:read'],'a');
+ await pg.exec(migration);
+ assert.deepEqual((await pg.query('SELECT scopes FROM public.nc_mcp_oauth_grants')).rows[0].scopes,['classrooms:read']);
+ await insertGrant(['classrooms:read','teacher:manage','teacher:records'],'b');
+ await assert.rejects(()=>insertGrant(['unrecognized:admin'],'c'),/check constraint/);
+ await pg.exec('SET ROLE service_role');
+ const q={type:'coding',prompt:'Original question',options:[],answer_key:{},marks:2,negative_marks:0,explanation:null,coding:{languages:['python']},cases:[{position:0,input:'2',expected_output:'4',is_hidden:true,weight:1}]};
+ const replace=async(actor,questions)=>(await pg.query('SELECT public.nc_mcp_replace_draft_questions($1,$2,$3::jsonb) AS total',[actor,test,JSON.stringify(questions)])).rows[0].total;
+ assert.equal(Number(await replace(user,[q])),2);
+ await assert.rejects(()=>replace(other,[q]),/editable draft/);
+ await assert.rejects(()=>replace(user,[{...q,prompt:'Broken replacement',cases:[{...q.cases[0],weight:0}]}]),/check constraint/);
+ assert.equal((await pg.query('SELECT prompt FROM public.test_questions')).rows[0].prompt,'Original question');
+ assert.equal((await pg.query('SELECT count(*)::int AS n FROM public.coding_test_cases')).rows[0].n,1);
+ await pg.query("UPDATE public.tests SET status='published' WHERE id=$1",[test]);await assert.rejects(()=>replace(user,[q]),/editable draft/);
+ await pg.query("UPDATE public.tests SET status='draft' WHERE id=$1",[test]);await pg.query('INSERT INTO public.attempts(test_id) VALUES($1)',[test]);await assert.rejects(()=>replace(user,[q]),/already has attempts/);
+ await pg.exec('RESET ROLE; SET ROLE authenticated');await assert.rejects(()=>replace(user,[q]),/permission denied/);
+ console.log('PASS: existing grants unchanged; new scopes allowed; unknown scopes rejected; cross-role, publish and active tests denied; failed replacement preserves questions and cases; RPC service-only.');
+}finally{await pg.close()}

@@ -3,10 +3,10 @@ const { issueDirectoryCode,resolveDirectoryGrant,exchangeDirectoryCode,refreshDi
  issueDirectoryCode:vi.fn(),resolveDirectoryGrant:vi.fn(),exchangeDirectoryCode:vi.fn(),refreshDirectoryAccess:vi.fn(),revokeDirectoryGrant:vi.fn(),
  authenticate:vi.fn(),roleOfUser:vi.fn(),callDirectoryTool:vi.fn(),
 }));
-vi.mock('../../modules/mcp/directory-oauth-service',()=>({CLAUDE_CLIENT:{id:'neuroclass-claude',label:'Claude',redirectUri:'https://claude.ai/api/mcp/auth_callback',scopes:['classrooms:read','assessments:read','drafts:write']},CHATGPT_CLIENT:{id:'neuroclass-chatgpt',label:'ChatGPT',redirectUri:'https://chatgpt.com/connector_platform_oauth_redirect',scopes:['classrooms:read','assessments:read','drafts:write']},issueDirectoryCode,resolveDirectoryGrant,exchangeDirectoryCode,refreshDirectoryAccess,revokeDirectoryGrant}));
+vi.mock('../../modules/mcp/directory-oauth-service',()=>({CLAUDE_CLIENT:{id:'neuroclass-claude',label:'Claude',redirectUri:'https://claude.ai/api/mcp/auth_callback',scopes:['classrooms:read','assessments:read','drafts:write','teacher:manage','teacher:records']},CHATGPT_CLIENT:{id:'neuroclass-chatgpt',label:'ChatGPT',redirectUri:'https://chatgpt.com/connector_platform_oauth_redirect',scopes:['classrooms:read','assessments:read','drafts:write','teacher:manage','teacher:records']},issueDirectoryCode,resolveDirectoryGrant,exchangeDirectoryCode,refreshDirectoryAccess,revokeDirectoryGrant}));
 vi.mock('../../modules/core/http',async (original)=>({...await original<typeof import('../../modules/core/http')>(),authenticate}));
 vi.mock('../../modules/mcp/tools',()=>({roleOfUser,callTool:vi.fn()}));
-vi.mock('../../modules/mcp/public-tools',()=>({DIRECTORY_SCOPES:['classrooms:read','assessments:read','drafts:write'],directoryTools:()=>[{name:'list_classrooms',securitySchemes:[{scopes:['classrooms:read']}]},{name:'create_test_draft',securitySchemes:[{scopes:['drafts:write']}]}],callDirectoryTool}));
+vi.mock('../../modules/mcp/public-tools',()=>({DIRECTORY_SCOPES:['classrooms:read','assessments:read','drafts:write','teacher:manage','teacher:records'],directoryTools:()=>[{name:'list_classrooms',securitySchemes:[{scopes:['classrooms:read']}]},{name:'create_test_draft',securitySchemes:[{scopes:['drafts:write']}]}],callDirectoryTool}));
 import {authorizationMetadata,resourceMetadata,connectionManifest,beginAuthorization,consent,exchangeToken,directoryMcp} from '../../modules/mcp/directory-http';
 import {oauthChallenge} from '../../modules/mcp/directory-oauth-policy';
 const issuer='https://api.fixture.invalid',frontend='https://app.fixture.invalid',resource=issuer+'/api/mcp/directory';
@@ -36,6 +36,13 @@ describe('disabled by default and Claude OAuth HTTP endpoints',()=>{
    vi.stubEnv('NEUROCLASS_DIRECTORY_DRAFTS_ENABLED','false');vi.stubEnv('NEUROCLASS_DIRECTORY_CHATGPT_ENABLED','false');
    const first=await connectionManifest().json();expect(first).toMatchObject({url:resource,drafts_enabled:false,oauth:{user_consent_required:true,pkce_method:'S256'}});expect(first.oauth.registered_clients.map((x:any)=>x.client_id)).toEqual(['neuroclass-claude']);
    vi.stubEnv('NEUROCLASS_DIRECTORY_CHATGPT_ENABLED','true');const second=await connectionManifest().json();expect(second.oauth.registered_clients.map((x:any)=>x.client_id)).toEqual(['neuroclass-claude','neuroclass-chatgpt']);expect(second.setup_prompt).toContain('Never ask');expect(JSON.stringify(second)).not.toContain('nc_live_');expect(second.oauth.registered_clients.every((x:any)=>!x.scopes.includes('drafts:write'))).toBe(true);
+ });
+ it('advertises expanded teacher scopes only when separately enabled',async()=>{
+ vi.stubEnv('NEUROCLASS_DIRECTORY_TEACHER_ENABLED','false');
+ expect((await authorizationMetadata().json()).scopes_supported).not.toContain('teacher:manage');
+ vi.stubEnv('NEUROCLASS_DIRECTORY_TEACHER_ENABLED','true');
+ expect((await authorizationMetadata().json()).scopes_supported).toContain('teacher:records');
+ expect((await connectionManifest().json()).teacher_management_enabled).toBe(true);
  });
  it('redirects to the trusted authorization consent page; rejects arbitrary redirect and duplicate parameters',()=>{
    const url=issuer+'/api/mcp/oauth/authorize?'+new URLSearchParams(query);
