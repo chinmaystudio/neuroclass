@@ -22,7 +22,37 @@ export default function DirectoryConsentPage(){
   const scopes=(query.scope??'').split(' ').filter(Boolean);
   const teacherScope=(s:string)=>s==='drafts:write'||s.startsWith('teacher:');
   const approvedScopes=scopes.filter(s=>!teacherScope(s)||(userRole==='teacher'&&optional.includes(s)));
-  const client=Object.prototype.hasOwnProperty.call(CLIENTS,query.client_id)?CLIENTS[query.client_id]:undefined;
+  const [extra,setExtra]=useState<{id:string;label:string;callback:string}|null>(null);
+  const [checking,setChecking]=useState(true);
+  const id=query.client_id;
+  const custom=/^nc-web-[a-z0-9-]{1,48}$/.test(id??'');
+  React.useEffect(()=>{
+    if(!custom)return;
+    const controller=new AbortController();
+    const timer=window.setTimeout(()=>controller.abort(),8000);
+    let active=true;
+    setChecking(true);
+    void (async()=>{
+      try {
+        const r=await fetch(getApiUrl('/.well-known/neuroclass-mcp.json'),{
+          signal:controller.signal,cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'
+        });
+        if(!r.ok)return;
+        const m=await r.json();
+        if(m?.url!==new URL(getApiUrl('/api/mcp/directory'),window.location.origin).href ||
+           !Array.isArray(m?.oauth?.registered_clients))return;
+        const entry=m.oauth.registered_clients.find((c:{client_id:string})=>c?.client_id===id);
+        if(!entry || typeof entry.redirect_uri!=='string')return;
+        const u=new URL(entry.redirect_uri);
+        if(active && u.protocol==='https:' && !u.search && !u.hash && !u.username && !u.password &&
+           u.href===u.origin+u.pathname && u.hostname===entry.name)
+          setExtra({id,label:u.hostname,callback:u.href});
+      } catch { /* Fail closed; the server also validates all consent parameters. */ }
+      finally {window.clearTimeout(timer);if(active)setChecking(false)}
+    })();
+    return ()=>{active=false;controller.abort();window.clearTimeout(timer);};
+  },[id,custom]);
+  const client=Object.prototype.hasOwnProperty.call(CLIENTS,id)?CLIENTS[id]:custom&&extra?.id===id?extra:undefined;
   const valid=Boolean(client)&&query.redirect_uri===client?.callback&&query.response_type==='code'&&query.code_challenge_method==='S256'&&scopes.length>0&&scopes.every(s=>descriptions[s]&&Object.prototype.hasOwnProperty.call(descriptions,s))&&new Set(search.keys()).size===Array.from(search.keys()).length;
   const consent=async(approved:boolean)=>{
     if(!valid||busy||!user)return;
@@ -38,7 +68,7 @@ export default function DirectoryConsentPage(){
     <div className="rounded-card border border-line bg-surface p-6">
       <h1 className="text-page font-semibold">Connect {client?.label ?? "AI client"} to NeuroClass</h1>
       <p className="mt-3 text-body text-ink-2">You are authorizing {client?.label ?? "the AI client"} to use specific NeuroClass tools through your account. Your password and personal API token are never shared with it.</p>
-      {!valid?<InfoCard tone="info" title="Invalid connection request">Start again from your AI client's custom connectors page.</InfoCard>:loading?<Spinner label="Checking your NeuroClass session."/>:!user?<div className="mt-5 space-y-3">
+      {custom&&checking?<Spinner label="Verifying AI client."/>:!valid?<InfoCard tone="info" title="Invalid connection request">Start again from your AI client's custom connectors page.</InfoCard>:loading?<Spinner label="Checking your NeuroClass session."/>:!user?<div className="mt-5 space-y-3">
          <p>Sign in to NeuroClass in a separate tab, then return here. No need to paste a token into chat.</p>
          <a className="text-primary underline" href="/" target="_blank" rel="noopener noreferrer">Open NeuroClass sign-in</a>
          <Button onClick={()=>window.location.reload()}>Check sign-in</Button>
@@ -47,7 +77,7 @@ export default function DirectoryConsentPage(){
         <h2 className="font-semibold">{client?.label ?? "AI client"} is requesting</h2>
         <ul className="list-disc space-y-2 pl-6">{scopes.filter(s=>!teacherScope(s)).map(s=><li key={s}>{descriptions[s]}</li>)}</ul>
         {userRole==='teacher'&&scopes.some(teacherScope)&&<fieldset className="space-y-3 rounded-control border border-line p-3"><legend className="font-semibold">Optional teacher permissions</legend>{scopes.filter(teacherScope).map(s=><label key={s} className="flex gap-2 text-support"><input type="checkbox" checked={optional.includes(s)} onChange={e=>setOptional(prev=>e.target.checked?[...prev,s]:prev.filter(x=>x!==s))}/><span>{descriptions[s]}</span></label>)}</fieldset>}
-        <p className="text-support text-ink-2">You can revoke access later. Only the permissions listed above are granted. The AI cannot access other teachers’ classrooms or biometric data; review its proposed changes before approving them.</p>
+        <p className="text-support text-ink-2">You can revoke access later. Only the requested read permissions and the options you select are granted. The AI cannot access other teachers’ classrooms or biometric data; review its proposed changes before approving them.</p>
         {userRole!=='teacher'&&scopes.some(s=>s==='drafts:write'||s.startsWith('teacher:'))&&<InfoCard tone="info" title="Teacher permission requested">Student accounts cannot grant teacher permissions. Only the requested read-only permissions are included when you allow this connection.</InfoCard>}
         {error&&<p role="alert" className="text-danger-ink">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={busy} onClick={()=>void consent(false)}>Decline</Button><Button loading={busy} disabled={!userRole||approvedScopes.length===0} onClick={()=>void consent(true)}>Allow connection</Button></div>

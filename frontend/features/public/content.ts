@@ -261,8 +261,8 @@ export const GUIDES: Guide[] = [
         ],
       },
       {
-        heading: 'Connect once, then use ordinary chat prompts',
-        paragraphs: ['Open NeuroClass Integrations and choose ChatGPT or Claude. Copy the connection details into the AI app’s native custom connector settings once, then sign in and approve the requested access. If the app supports native setup from chat, try the short setup prompt; otherwise it must be added manually. After authorization, select the connector in chat and use the MCP-only prompt. Do not let an agent search GitHub or your computer for a remote connection. Never paste a token or password into chat.'],
+        heading: 'Paste the NeuroClass connection prompt',
+        paragraphs: ['Open Integrations, select Copy connection prompt and paste it into the AI chat. The agent checks for a connection first. If it can add a remote server, follow the sign-in prompt and approve the permissions in NeuroClass. Otherwise, expand the one-time setup details in Integrations and use the app’s connector settings. Only approved callback addresses can register. Ask the agent to list your classrooms to verify. Never paste a password or access token into chat.'],
       },
       {
         heading: 'Create a token (legacy compatible clients)',
@@ -274,7 +274,7 @@ export const GUIDES: Guide[] = [
       },
       {
         heading: 'Add it to your AI client',
-        paragraphs: ['For ChatGPT and Claude, use the public OAuth MCP endpoint https://neuroclass-swart.vercel.app/api/mcp/directory and the appropriate registered client ID displayed in Integrations. For legacy clients only, use the separate personal-token endpoint and enter the secret in the trusted credentials field. A token ID is a reference, not a credential. A public directory listing is separate from custom connector setup.'],
+        paragraphs: ['For ChatGPT and Claude, use the public OAuth MCP endpoint https://neuroclass-swart.vercel.app/api/mcp/directory and automatic OAuth registration. If your app asks for a public client ID instead, use the matching one in Integrations. Leave the client secret blank. For legacy clients only, use the separate personal-token endpoint and enter the secret in the trusted credentials field. A token ID is a reference, not a credential. A public directory listing is separate from custom connector setup.'],
       },
       {
         heading: 'Tools available',
