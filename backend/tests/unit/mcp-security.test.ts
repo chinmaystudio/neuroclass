@@ -14,18 +14,20 @@ const id = '00000000-0000-4000-8000-000000000081';
 let row: any;
 let profile: any;
 let tokenLookups: number;
+let tokenError: {code:string}|null;
+let profileError: {code:string}|null;
 beforeEach(() => {
   row = { id, user_id: id, expires_at: null, revoked_at: null };
   profile = { uid: id, email: 'fixture@example.invalid', role: 'teacher' };
-  tokenLookups = 0;
+  tokenLookups = 0; tokenError = null; profileError = null;
   vi.clearAllMocks();
   __setDbForTests({
     from(table: string) {
       const chain = {
         select() { return chain; }, eq() { return chain; }, update() { return chain; },
         maybeSingle() {
-          if (table === 'api_tokens') { tokenLookups++; return Promise.resolve({ data: row, error: null }); }
-          return Promise.resolve({ data: profile, error: null });
+          if (table === 'api_tokens') { tokenLookups++; return Promise.resolve({ data: row, error: tokenError }); }
+          return Promise.resolve({ data: profile, error: profileError });
         },
         then(resolve: (value: unknown) => unknown) { return Promise.resolve(resolve({ error: null })); },
       };
@@ -61,6 +63,14 @@ describe('MCP authorization and request bounds', () => {
     expect((await authenticateToken(token))?.user.user_metadata.role).toBe('student');
     profile = null;
     expect(await authenticateToken(token)).toBeNull();
+  });
+  it('does not mislabel the production database being unavailable as a revoked token', async () => {
+    tokenError={code:'57014'};
+    expect((await handleMcp(request(ping))).status).toBe(503);
+    tokenError=null;profileError={code:'08000'};
+    expect((await handleMcp(request(ping))).status).toBe(503);
+    profileError=null;row=null;
+    expect((await handleMcp(request(ping))).status).toBe(401);
   });
   it('caps actual bytes when the declared size is missing or false', async () => {
     const big = JSON.stringify({ ...ping, params: 'é'.repeat(600_000) });

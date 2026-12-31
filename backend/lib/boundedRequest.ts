@@ -1,7 +1,7 @@
 import { ApiError, badRequest } from '../modules/core/http';
 
 /** Read request bytes with a hard cap, including bodies sent without Content-Length. */
-export async function readBoundedJson(request: Request, maxBytes: number): Promise<unknown> {
+export async function readBoundedJson(request: Request, maxBytes: number, signal?: AbortSignal): Promise<unknown> {
   const declared = request.headers.get('content-length');
   if (declared !== null) {
     if (!/^\d+$/.test(declared)) throw badRequest('Invalid request size.');
@@ -13,9 +13,13 @@ export async function readBoundedJson(request: Request, maxBytes: number): Promi
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  const abort = () => { void reader.cancel().catch(() => undefined); };
+  signal?.addEventListener('abort', abort, { once: true });
   try {
+    signal?.throwIfAborted();
     for (;;) {
       const { done, value } = await reader.read();
+      signal?.throwIfAborted();
       if (done) break;
       total += value.byteLength;
       if (total > maxBytes) {
@@ -28,6 +32,7 @@ export async function readBoundedJson(request: Request, maxBytes: number): Promi
     if (error instanceof ApiError) throw error;
     throw badRequest('Request body could not be read.');
   } finally {
+    signal?.removeEventListener('abort', abort);
     reader.releaseLock();
   }
   const combined = new Uint8Array(total);

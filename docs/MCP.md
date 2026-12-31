@@ -55,3 +55,7 @@ Migration `supabase/migrations/20261105000700_api_tokens.sql` adds:
 1. Apply `20261105000700_api_tokens.sql` (Supabase SQL editor or CLI). Additive; no destructive statements.
 2. The route `/api/mcp` is handled by `backend/app/api/mcp/route.ts` and deploys automatically with the rest of the backend.
 3. No new environment variables are required.
+
+## Runtime reliability
+
+The legacy MCP endpoint is stateless. POST returns completed JSON with the original request ID; notification-only requests return HTTP 202 and GET requests asking for server-sent events return HTTP 405 (use POST). Browser GET shows server information. Internal budgets: 5 seconds authentication, 5 seconds request body, 10 seconds per database fetch, 20 seconds overall. Database outages return HTTP 503 with Retry-After; missing/expired/revoked tokens return HTTP 401. A timed-out write might already have committed, so check the NeuroClass dashboard before retrying. Runtime logs include a request ID and coarse failure phase, never bearer credentials or tool arguments.
