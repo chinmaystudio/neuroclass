@@ -43,3 +43,16 @@ Claude custom connectors: https://support.claude.com/en/articles/11176164-use-co
 Claude public directory: https://claude.com/resources/articles/build-plugins-for-claude
 
 Claude directory publishing requires paid publisher access; do not purchase a plan. Use free custom connector support after the scoped OAuth endpoint is qualified. ChatGPT directory publishing requires a verified developer identity, a public HTTPS OAuth endpoint, domain verification, accurate submission materials, a walkthrough, and approval. No guarantee of listing review or ranking.
+
+## Claude chat-driven setup candidate (not publicly deployed)
+
+The Claude free-plan custom connector can use a remote OAuth server; the app directory is a separate review workflow. Claude may not create connectors directly in a conversation, so the setup request never asks it to bypass its own settings. Users add the connector once, choose OAuth and "Your own OAuth client", enter the public ID `neuroclass-claude` (no secret), then authorize NeuroClass once. The exact official callback is `https://claude.ai/api/mcp/auth_callback`. After sign-in, chat can list classrooms and assessment metadata. Teacher draft write access is behind a **separate disabled flag** until safe atomic creation and review are qualified. No broad personal tokens or Supabase session tokens are given to the client.
+
+Staging setup:
+- Apply only the additive candidate migration `20261231000100_directory_oauth_candidate.sql` on a separate synthetic database. Do not apply to NeuroClass production until separately authorized and reviewed.
+- Set server variables `NEUROCLASS_DIRECTORY_OAUTH_ENABLED=true`, `NEUROCLASS_DIRECTORY_ISSUER=<exact HTTPS API origin>`, `NEUROCLASS_DIRECTORY_FRONTEND=<exact HTTPS web origin>` only on an isolated staging deployment. Set `VITE_NEUROCLASS_DIRECTORY_OAUTH_ENABLED=true` on the matching frontend. Leave `NEUROCLASS_DIRECTORY_DRAFTS_ENABLED` unset/false.
+- Discovery: `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource/api/mcp/directory`; OAuth /api/mcp/oauth/authorize and /token; MCP /api/mcp/directory.
+- No default production enablement, new OpenAI API billing, or Claude paid plan is needed for a manual private test. No public directory submission is claimed.
+- Confirm anonymous access is 401, correct discovery, one-use codes and strict redirect matching, legitimate consent, expiry and refresh replay revocation, no direct database access, disconnect, student/teacher isolation, and real Claude connectivity. Verify the exact Claude client metadata and negotiated protocol in a private synthetic account before any public release.
+- SQL smoke test: pin PGlite 0.6.4 in a **separate** local sandbox, set `NC_PGLITE_SANDBOX` to that folder and run `node scripts/test-directory-oauth-sql.mjs`. It creates an in-memory database with fixture roles/users, never accesses Supabase, and checks migration, one-use code, replay revocation and role denial. Existing OAuth unit tests mock only data-access boundaries.
+- Owner controls production rollout. To roll back disable the server and frontend feature flags; retain grant tables with revocation for owner review. Never drop existing database content or weaken authentication.

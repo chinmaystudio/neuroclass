@@ -1,5 +1,7 @@
 import React from 'react';
 import { api } from '../lms/api';
+import { getBackendBaseUrl } from '../../config/apiConfig';
+import { ClaudeOAuthSetup } from './ClaudeOAuthSetup';
 import { PageBody } from '../shell/RoleShell';
 import { usePageMeta } from '../public/usePageMeta';
 import { useAuth } from '../../context/AuthContext';
@@ -8,15 +10,7 @@ import { Copy, ExternalLink, Plus } from '../../components/ui/icons-compat';
 
 type Token = { id: string; name: string; prefix: string; lastUsedAt: string | null; expiresAt: string | null; createdAt: string };
 
-const MCP_ENDPOINT = (() => {
-  const raw = (import.meta.env.VITE_API_URL as string | undefined)?.trim().replace(/\/+$/, '');
-  if (raw) return `${raw}/api/mcp`;
-  // In production the API shares the frontend origin through Pages routing;
-  // fall back to the current origin if no explicit API URL is set.
-  if (typeof window !== 'undefined') return `${window.location.origin}/api/mcp`;
-  return 'https://neuroclass-swart.vercel.app/api/mcp';
-})();
-
+const MCP_ENDPOINT = (getBackendBaseUrl() || 'https://neuroclass-swart.vercel.app') + '/api/mcp';
 const TOKEN_PLACEHOLDER = 'nc_live_YOUR_TOKEN';
 const CHATGPT_CONFIG = () => 'Endpoint: ' + MCP_ENDPOINT + '\nAuthentication: OAuth is required for a public ChatGPT connector. The personal-token endpoint does not support OAuth yet.';
 const CURSOR_CONFIG = () => JSON.stringify({ mcpServers: { neuroclass: { url: MCP_ENDPOINT, headers: { Authorization: 'Bearer ' + TOKEN_PLACEHOLDER } } } }, null, 2);
@@ -121,6 +115,8 @@ export const IntegrationsPage: React.FC = () => {
           <dd className="text-body text-ink">Bearer token (<code className="font-mono">nc_live_…</code>)</dd>
         </dl>
       </Card>
+
+      {import.meta.env.VITE_NEUROCLASS_DIRECTORY_OAUTH_ENABLED === 'true' && <ClaudeOAuthSetup />}
 
       <Card as="section" padding="none" className="mt-4" aria-labelledby="tokens">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-2 px-5 py-4">

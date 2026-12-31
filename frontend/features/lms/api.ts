@@ -57,6 +57,7 @@ export const api = {
   patch: <T,>(path: string, body: unknown) => request<T>('PATCH', path, body),
   del: <T,>(path: string) => request<T>('DELETE', path),
   /** For older non-versioned routes such as /api/ai/generate-test. */
+  getLegacy: <T,>(path: string) => request<T>('GET', path, undefined, { absolute: true }),
   postLegacy: <T,>(path: string, body: unknown) => request<T>('POST', path, body, { absolute: true }),
   upload: <T,>(path: string, file: Blob, fileName = 'upload', fields?: Record<string, string>) => {
     const form = new FormData();
