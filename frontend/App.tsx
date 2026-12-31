@@ -20,6 +20,7 @@ import { RouteErrorBoundary } from './components/common/RouteErrorBoundary';
 const InstructorDashboard = lazy(() => import('./components/instructor/InstructorDashboard').then((m) => ({ default: m.InstructorDashboard })));
 const StudentDashboard = lazy(() => import('./components/student/StudentDashboard').then((m) => ({ default: m.StudentDashboard })));
 const AIModuleDashboard = lazy(() => import('./components/ai/AIModuleDashboard').then((m) => ({ default: m.AIModuleDashboard })));
+const DirectoryConsentPage = lazy(() => import('./features/auth/DirectoryConsentPage'));
 const UIKitShowcase = lazy(() => import('./features/ui-kit/UIKitShowcase'));
 const MobileAttendanceHandoff = lazy(() => import('./components/auth/MobileAttendanceHandoff').then((m) => ({ default: m.MobileAttendanceHandoff })));
 const MobileStudentAttendancePortal = lazy(() => import('./components/attendance/MobileAttendancePortals').then((m) => ({ default: m.MobileStudentAttendancePortal })));
@@ -62,6 +63,7 @@ const AppContent = () => {
         <Routes>
           <Route path="/" element={<Home onLaunchAuth={openAuth} />} />
           <Route path="/auth/callback" element={<AuthCallbackPage />} />
+          <Route path="/connect/neuroclass" element={<DirectoryConsentPage />} />
           <Route path="/help" element={<HelpIndexPage />} />
           <Route path="/help/:slug" element={<GuidePage />} />
           <Route path="/download" element={<DownloadPage />} />

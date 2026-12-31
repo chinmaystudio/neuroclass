@@ -6,6 +6,7 @@
 /attendance/teacher /portal 200
 /attendance/student /portal 200
 /auth/callback /portal 200
+/connect/neuroclass /portal 200
 /auth/recovery /portal 200
 /ui-kit /portal 200
 /teacher/* /portal 200

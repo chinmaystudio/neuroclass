@@ -1,0 +1,64 @@
+import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
+const { issueDirectoryCode,resolveDirectoryGrant,exchangeDirectoryCode,refreshDirectoryAccess,revokeDirectoryGrant,authenticate,roleOfUser,callDirectoryTool }=vi.hoisted(()=>({
+ issueDirectoryCode:vi.fn(),resolveDirectoryGrant:vi.fn(),exchangeDirectoryCode:vi.fn(),refreshDirectoryAccess:vi.fn(),revokeDirectoryGrant:vi.fn(),
+ authenticate:vi.fn(),roleOfUser:vi.fn(),callDirectoryTool:vi.fn(),
+}));
+vi.mock('../../modules/mcp/directory-oauth-service',()=>({CLAUDE_CLIENT:{id:'neuroclass-claude',label:'Claude',redirectUri:'https://claude.ai/api/mcp/auth_callback',scopes:['classrooms:read','assessments:read','drafts:write']},issueDirectoryCode,resolveDirectoryGrant,exchangeDirectoryCode,refreshDirectoryAccess,revokeDirectoryGrant}));
+vi.mock('../../modules/core/http',async (original)=>({...await original<typeof import('../../modules/core/http')>(),authenticate}));
+vi.mock('../../modules/mcp/tools',()=>({roleOfUser,callTool:vi.fn()}));
+vi.mock('../../modules/mcp/public-tools',()=>({DIRECTORY_SCOPES:['classrooms:read','assessments:read','drafts:write'],directoryTools:()=>[{name:'list_classrooms',securitySchemes:[{scopes:['classrooms:read']}]},{name:'create_test_draft',securitySchemes:[{scopes:['drafts:write']}]}],callDirectoryTool}));
+import {authorizationMetadata,resourceMetadata,beginAuthorization,consent,exchangeToken,directoryMcp} from '../../modules/mcp/directory-http';
+import {oauthChallenge} from '../../modules/mcp/directory-oauth-policy';
+const issuer='https://api.fixture.invalid',frontend='https://app.fixture.invalid',resource=issuer+'/api/mcp/directory';
+const query={client_id:'neuroclass-claude',redirect_uri:'https://claude.ai/api/mcp/auth_callback',resource,response_type:'code',state:'abc1234567890000',code_challenge:oauthChallenge('a'.repeat(43)),code_challenge_method:'S256',scope:'classrooms:read'};
+const grant={user:{id:'fixture'},scopes:['classrooms:read']};
+beforeEach(()=>{
+ vi.stubEnv('NEUROCLASS_DIRECTORY_OAUTH_ENABLED','true');vi.stubEnv('NEUROCLASS_DIRECTORY_ISSUER',issuer);vi.stubEnv('NEUROCLASS_DIRECTORY_FRONTEND',frontend);vi.clearAllMocks();
+ authenticate.mockResolvedValue(grant.user);resolveDirectoryGrant.mockResolvedValue(grant);roleOfUser.mockResolvedValue('teacher');
+ issueDirectoryCode.mockResolvedValue(query.redirect_uri+'?code=test&state='+query.state);
+ exchangeDirectoryCode.mockResolvedValue({access_token:'fixture',token_type:'Bearer'});
+ callDirectoryTool.mockResolvedValue({classrooms:[]});
+});
+afterEach(()=>vi.unstubAllEnvs());
+describe('disabled by default and Claude OAuth HTTP endpoints',()=>{
+ it('does not expose metadata or any credential route until enabled',async()=>{
+   vi.stubEnv('NEUROCLASS_DIRECTORY_OAUTH_ENABLED','false');
+   expect(authorizationMetadata().status).toBe(404);
+   expect(resourceMetadata().status).toBe(404);
+   expect((await directoryMcp(new Request(resource))).status).toBe(404);
+ });
+ it('advertises exact resource, issuer, PKCE, and public-client token flow',async()=>{
+   expect(await authorizationMetadata().json()).toMatchObject({issuer,token_endpoint_auth_methods_supported:['none'],code_challenge_methods_supported:['S256']});
+   expect(await resourceMetadata().json()).toMatchObject({resource,authorization_servers:[issuer]});
+ });
+ it('redirects to the trusted authorization consent page; rejects arbitrary redirect and duplicate parameters',()=>{
+   const url=issuer+'/api/mcp/oauth/authorize?'+new URLSearchParams(query);
+   const res=beginAuthorization(new Request(url));
+   expect(res.status).toBe(303);expect(new URL(res.headers.get('location')!).origin).toBe(frontend);
+   expect(beginAuthorization(new Request(url+'&state=replace')).status).toBe(400);
+   expect(beginAuthorization(new Request(issuer+'/api/mcp/oauth/authorize?'+new URLSearchParams({...query,redirect_uri:'https://evil.invalid/'}))).status).toBe(400);
+ });
+ it('rejects cross-origin consent and never grants on decline',async()=>{
+   const mk=(origin:string,approved:boolean)=>new Request(issuer+'/api/mcp/oauth/consent',{method:'POST',headers:{origin,'content-type':'application/json',authorization:'Bearer fixture'},body:JSON.stringify({approved,query})});
+   expect((await consent(mk('https://evil.invalid',true))).status).toBe(403);
+   const declined=await consent(mk(frontend,false));
+   expect(await declined.json()).toMatchObject({redirect:query.redirect_uri+'?error=access_denied&state='+query.state});
+   expect(issueDirectoryCode).not.toHaveBeenCalled();
+   const accepted=await consent(mk(frontend,true));expect(accepted.status).toBe(200);expect(issueDirectoryCode).toHaveBeenCalledTimes(1);
+ });
+ it('rejects client secrets, duplicate request keys and unsupported grants',async()=>{
+   const form='grant_type=authorization_code&client_id=neuroclass-claude&redirect_uri='+encodeURIComponent(query.redirect_uri)+'&code=fixture&code_verifier='+('a'.repeat(43));
+   const mk=(body:string)=>new Request(issuer+'/api/mcp/oauth/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body});
+   expect((await exchangeToken(mk(form+'&client_secret=secret'))).status).toBe(400);
+   expect((await exchangeToken(mk(form+'&client_id=evil'))).status).toBe(400);
+   expect((await exchangeToken(mk('grant_type=client_credentials'))).status).toBe(400);
+   expect((await exchangeToken(mk(form))).status).toBe(200);
+ });
+ it('challenges unauthenticated clients and filters tool discovery by granted scopes',async()=>{
+   const unauth=await directoryMcp(new Request(resource,{method:'POST',body:'{}'}));
+   expect(unauth.status).toBe(401);expect(unauth.headers.get('www-authenticate')).toContain('resource_metadata');
+   const mk=(method:string,params?:object)=>new Request(resource,{method:'POST',headers:{authorization:'Bearer fixture','content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+   const listed=await directoryMcp(mk('tools/list'));expect(await listed.json()).toMatchObject({result:{tools:[{name:'list_classrooms'}]}});
+   const result=await directoryMcp(mk('tools/call',{name:'list_classrooms',arguments:{}}));expect(await result.json()).toMatchObject({result:{isError:false}});
+ });
+});
