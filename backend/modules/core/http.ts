@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { ZodError, type ZodTypeAny, type infer as ZodInfer } from 'zod';
 import { getCorsHeaders } from '../../lib/cors';
+import { mcpAwareFetch } from '../mcp/request-budget';
 
 /** Error type whose message is safe to show to the caller. */
 export class ApiError extends Error {
@@ -23,7 +24,7 @@ export const conflict = (message: string, details?: unknown) => new ApiError(409
 export const tooMany = (message = 'Too many requests. Please slow down.') => new ApiError(429, message, 'rate_limited');
 export const unavailable = (message: string) => new ApiError(503, message, 'unavailable');
 
-export type AuthedUser = { id: string; email: string | null; user: User };
+export type AuthedUser = { id: string; email: string | null; user: User; verifiedMcpProfile?: { role: 'teacher' | 'student' | null; displayName: string | null; emailNotifications: boolean } };
 
 let serviceClient: SupabaseClient | null = null;
 
@@ -33,7 +34,7 @@ export function db(): SupabaseClient {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new ApiError(500, 'Server database configuration is missing.', 'config');
-  serviceClient = createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } });
+  serviceClient = createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false }, global: { fetch: mcpAwareFetch } });
   return serviceClient;
 }
 

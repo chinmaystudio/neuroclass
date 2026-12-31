@@ -4,7 +4,7 @@
  * Tools are grouped by audience (teacher, student, shared) and the handler
  * refuses tools that don't match the caller's role.
  */
-import { db, forbidden, type AuthedUser } from '../core/http';
+import { db, forbidden, unavailable, type AuthedUser } from '../core/http';
 import * as teacher from '../assessments/teacher';
 import * as student from '../assessments/student';
 import * as assignments from '../assignments/service';
@@ -30,7 +30,10 @@ const TOOLS: Tool[] = [
     audience: 'any',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     async handler(user) {
-      const { data } = await db().from('users').select('displayname,role,email_notifications').eq('uid', user.id).maybeSingle();
+      const profile = user.verifiedMcpProfile;
+      if (profile) return { userId: user.id, email: user.email, ...profile };
+      const { data, error } = await db().from('users').select('displayname,role,email_notifications').eq('uid', user.id).maybeSingle();
+      if (error) throw unavailable('NeuroClass account information is temporarily unavailable.');
       return { userId: user.id, email: user.email, displayName: (data as any)?.displayname ?? null, role: (data as any)?.role ?? null, emailNotifications: (data as any)?.email_notifications !== false };
     },
   },
@@ -41,20 +44,25 @@ const TOOLS: Tool[] = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     async handler(user, _args, roleOf) {
       const role = await roleOf(user);
+      if (!role) throw forbidden('Choose a NeuroClass account role before listing classrooms.');
       if (role === 'teacher') {
-        const { data } = await db().from('classrooms').select('id,name,subject,code,created_at').eq('user_id', user.id).order('created_at', { ascending: false });
+        const { data, error } = await db().from('classrooms').select('id,name,subject,code,created_at').eq('user_id', user.id).order('created_at', { ascending: false });
+        if (error) throw unavailable('NeuroClass classroom listing is temporarily unavailable.');
         const rooms = (data ?? []) as Array<{ id: string; name: string; subject: string | null; code: string; created_at: string }>;
         const ids = rooms.map((c) => c.id);
         const counts = new Map<string, number>();
         if (ids.length) {
-          const { data: roster } = await (db().from('students') as any).select('id,classroom_id').in('classroom_id', ids).range(0, 9999);
+          const { data: roster, error: rosterError } = await (db().from('students') as any).select('classroom_id').in('classroom_id', ids).range(0, 9999);
+          if (rosterError) throw unavailable('NeuroClass classroom roster counts are temporarily unavailable.');
           (roster ?? []).forEach((r: { classroom_id: string }) => counts.set(r.classroom_id, (counts.get(r.classroom_id) ?? 0) + 1));
         }
         return { role: 'teacher', classrooms: rooms.map((c) => ({ id: c.id, name: c.name, subject: c.subject, code: c.code, studentCount: counts.get(c.id) ?? 0, createdAt: c.created_at })) };
       }
-      const { data: enrolments } = await db().from('students').select('classroom_id,joined_at').eq('user_id', user.id).limit(500);
+      const { data: enrolments, error: enrolmentError } = await db().from('students').select('classroom_id,joined_at').eq('user_id', user.id).limit(500);
+      if (enrolmentError) throw unavailable('NeuroClass enrolments are temporarily unavailable.');
       const ids = [...new Set((enrolments ?? []).map((r: any) => r.classroom_id).filter(Boolean))];
-      const { data: rooms } = ids.length ? await db().from('classrooms').select('id,name,subject,code').in('id', ids) : { data: [] as any[] };
+      const { data: rooms, error: roomError } = ids.length ? await db().from('classrooms').select('id,name,subject,code').in('id', ids) : { data: [] as any[], error: null };
+      if (roomError) throw unavailable('NeuroClass classroom listing is temporarily unavailable.');
       const joined = new Map((enrolments ?? []).map((r: any) => [r.classroom_id, r.joined_at]));
       return { role: 'student', classrooms: (rooms ?? []).map((c: any) => ({ id: c.id, name: c.name, subject: c.subject, code: c.code, joinedAt: joined.get(c.id) ?? null })) };
     },
@@ -297,7 +305,9 @@ const TOOLS: Tool[] = [
 export const toolIndex = new Map(TOOLS.map((t) => [t.name, t]));
 
 export async function roleOfUser(user: AuthedUser): Promise<'teacher' | 'student' | null> {
-  const { data } = await db().from('users').select('role').eq('uid', user.id).maybeSingle();
+  if (user.verifiedMcpProfile) return user.verifiedMcpProfile.role;
+  const { data, error } = await db().from('users').select('role').eq('uid', user.id).maybeSingle();
+  if (error) throw unavailable('NeuroClass account role is temporarily unavailable.');
   const r = (data as any)?.role;
   return r === 'teacher' || r === 'student' ? r : null;
 }

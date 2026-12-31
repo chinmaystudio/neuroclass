@@ -11,7 +11,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { User } from '@supabase/supabase-js';
 import { z } from 'zod';
-import { badRequest, db, dbFail, notFound, type AuthedUser } from '../core/http';
+import { badRequest, db, dbFail, notFound, unavailable, type AuthedUser } from '../core/http';
 
 export type TokenRecord = { id: string; name: string; prefix: string; lastUsedAt: string | null; expiresAt: string | null; createdAt: string };
 export const MAX_TOKENS_PER_USER = 20;
@@ -75,16 +75,19 @@ export async function authenticateToken(tokenValue: string | null | undefined): 
   if (!hash) return null;
   // Never cache authorization: a revocation must be effective across every API instance.
   const { data: row, error } = await db().from('api_tokens')
-    .select('id,user_id,expires_at,revoked_at').eq('token_hash', hash).maybeSingle();
-  if (error || !row) return null;
-  const r = row as { id: string; user_id: string; expires_at: string | null; revoked_at: string | null };
+    .select('id,user_id,expires_at,revoked_at,last_used_at').eq('token_hash', hash).maybeSingle();
+  if (error) { console.warn('[mcp-auth] token lookup unavailable', error.code); throw unavailable('NeuroClass authentication is temporarily unavailable.'); }
+  if (!row) return null;
+  const r = row as { id: string; user_id: string; expires_at: string | null; revoked_at: string | null; last_used_at?: string | null };
   if (r.revoked_at) return null;
   if (r.expires_at && (!Number.isFinite(Date.parse(r.expires_at)) || Date.parse(r.expires_at) <= Date.now())) return null;
-  const { data: profile } = await db().from('users').select('uid,email,displayname,role').eq('uid', r.user_id).maybeSingle();
+  const { data: profile, error: profileError } = await db().from('users').select('uid,email,displayname,role,email_notifications').eq('uid', r.user_id).maybeSingle();
+  if (profileError) { console.warn('[mcp-auth] profile lookup unavailable', profileError.code); throw unavailable('NeuroClass authentication is temporarily unavailable.'); }
   if (!profile) return null;
   const synthetic = {
     id: (profile as any).uid,
     email: (profile as any).email as string | null,
+    verifiedMcpProfile: { role: profile.role === 'teacher' || profile.role === 'student' ? profile.role : null, displayName: profile.displayname ?? null, emailNotifications: profile.email_notifications !== false },
     user: {
       id: (profile as any).uid,
       email: (profile as any).email,
@@ -97,9 +100,12 @@ export async function authenticateToken(tokenValue: string | null | undefined): 
     } as unknown as User,
   } as AuthedUser;
   // Non-blocking: record that the token is in use so revoke-on-leak works.
-  void db().from('api_tokens').update({ last_used_at: new Date().toISOString() }).eq('id', r.id).then(
-    () => undefined,
-    (e) => console.warn('[tokens] last_used update failed', e?.message),
-  );
+  // This timestamp is telemetry, not authorization. Avoid an update for each tool call.
+  if (!r.last_used_at || Date.parse(r.last_used_at) < Date.now() - 60_000) {
+    void db().from('api_tokens').update({ last_used_at: new Date().toISOString() }).eq('id', r.id).then(
+      ({ error }) => { if (error) console.warn('[mcp-auth] usage timestamp failed', error.code); },
+      () => console.warn('[mcp-auth] usage timestamp failed'),
+    );
+  }
   return synthetic;
 }
