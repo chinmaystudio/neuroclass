@@ -7,7 +7,7 @@ vi.mock('../../modules/mcp/directory-oauth-service',()=>({CLAUDE_CLIENT:{id:'neu
 vi.mock('../../modules/core/http',async (original)=>({...await original<typeof import('../../modules/core/http')>(),authenticate}));
 vi.mock('../../modules/mcp/tools',()=>({roleOfUser,callTool:vi.fn()}));
 vi.mock('../../modules/mcp/public-tools',()=>({DIRECTORY_SCOPES:['classrooms:read','assessments:read','drafts:write'],directoryTools:()=>[{name:'list_classrooms',securitySchemes:[{scopes:['classrooms:read']}]},{name:'create_test_draft',securitySchemes:[{scopes:['drafts:write']}]}],callDirectoryTool}));
-import {authorizationMetadata,resourceMetadata,beginAuthorization,consent,exchangeToken,directoryMcp} from '../../modules/mcp/directory-http';
+import {authorizationMetadata,resourceMetadata,connectionManifest,beginAuthorization,consent,exchangeToken,directoryMcp} from '../../modules/mcp/directory-http';
 import {oauthChallenge} from '../../modules/mcp/directory-oauth-policy';
 const issuer='https://api.fixture.invalid',frontend='https://app.fixture.invalid',resource=issuer+'/api/mcp/directory';
 const query={client_id:'neuroclass-claude',redirect_uri:'https://claude.ai/api/mcp/auth_callback',resource,response_type:'code',state:'abc1234567890000',code_challenge:oauthChallenge('a'.repeat(43)),code_challenge_method:'S256',scope:'classrooms:read'};
@@ -25,11 +25,17 @@ describe('disabled by default and Claude OAuth HTTP endpoints',()=>{
    vi.stubEnv('NEUROCLASS_DIRECTORY_OAUTH_ENABLED','false');
    expect(authorizationMetadata().status).toBe(404);
    expect(resourceMetadata().status).toBe(404);
+   expect(connectionManifest().status).toBe(404);
    expect((await directoryMcp(new Request(resource))).status).toBe(404);
  });
  it('advertises exact resource, issuer, PKCE, and public-client token flow',async()=>{
    expect(await authorizationMetadata().json()).toMatchObject({issuer,token_endpoint_auth_methods_supported:['none'],code_challenge_methods_supported:['S256']});
    expect(await resourceMetadata().json()).toMatchObject({resource,authorization_servers:[issuer]});
+ });
+ it('publishes a credential-free setup manifest for enabled clients only',async()=>{
+   vi.stubEnv('NEUROCLASS_DIRECTORY_DRAFTS_ENABLED','false');vi.stubEnv('NEUROCLASS_DIRECTORY_CHATGPT_ENABLED','false');
+   const first=await connectionManifest().json();expect(first).toMatchObject({url:resource,drafts_enabled:false,oauth:{user_consent_required:true,pkce_method:'S256'}});expect(first.oauth.registered_clients.map((x:any)=>x.client_id)).toEqual(['neuroclass-claude']);
+   vi.stubEnv('NEUROCLASS_DIRECTORY_CHATGPT_ENABLED','true');const second=await connectionManifest().json();expect(second.oauth.registered_clients.map((x:any)=>x.client_id)).toEqual(['neuroclass-claude','neuroclass-chatgpt']);expect(second.setup_prompt).toContain('Never ask');expect(JSON.stringify(second)).not.toContain('nc_live_');expect(second.oauth.registered_clients.every((x:any)=>!x.scopes.includes('drafts:write'))).toBe(true);
  });
  it('redirects to the trusted authorization consent page; rejects arbitrary redirect and duplicate parameters',()=>{
    const url=issuer+'/api/mcp/oauth/authorize?'+new URLSearchParams(query);

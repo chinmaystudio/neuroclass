@@ -50,6 +50,13 @@ export function resourceMetadata(request?:Request){
   const c=config();if(!c)return disabled();
   return jsonResponse({resource:c.resource,authorization_servers:[c.issuer],scopes_supported:eligibleClients()[0].scopes,bearer_methods_supported:['header'],neuroclass_clients_supported:eligibleClients().map(client=>client.id)},200,request?.headers.get('origin')===c.frontend?{'Access-Control-Allow-Origin':c.frontend,Vary:'Origin'}:{});
 }
+/** Public setup instructions for agents; no authentication credentials or account data. */
+export function connectionManifest(request?:Request){
+  const c=config();if(!c)return disabled();
+  const clients=eligibleClients().map(client=>({name:client.label,client_id:client.id,redirect_uri:client.redirectUri,token_endpoint_auth_method:'none',scopes:client.scopes}));
+  const setup='Connect NeuroClass to this AI client using its supported remote MCP connector management tools, only with my permission. Read '+c.issuer+'/.well-known/neuroclass-mcp.json and follow the published OAuth discovery metadata. Use the exact Streamable HTTP URL '+c.resource+'. Select OAuth authorization code with PKCE S256, the registered client ID for your client and no client secret. Open the first-party NeuroClass consent flow and wait for me to sign in and approve. Never ask for or paste a password, personal access token or OAuth token into chat. If the client supports automatic connector creation, configure it; otherwise show the exact supported one-time connector setup and let me confirm. After consent, verify tools/list and list_classrooms without publishing, editing or exposing student details. If your client is not registered or cannot configure a connector safely, stop and explain the required configuration. Do not reuse another client’s callback.';
+  return jsonResponse({name:'NeuroClass',transport:'streamable-http',url:c.resource,oauth:{authorization_server:c.issuer,authorization_server_metadata:c.issuer+'/.well-known/oauth-authorization-server',resource_metadata:c.metadata,authorization_endpoint:c.authorization,token_endpoint:c.token,grant_type:'authorization_code',pkce_method:'S256',client_registration:'provided',registered_clients:clients,user_consent_required:true},setup_prompt:setup,drafts_enabled:process.env.NEUROCLASS_DIRECTORY_DRAFTS_ENABLED==='true'},200,request?.headers.get('origin')===c.frontend?{'Access-Control-Allow-Origin':c.frontend,Vary:'Origin'}:{});
+}
 export function beginAuthorization(request:Request){
   const c=config();if(!c)return disabled();
   try{

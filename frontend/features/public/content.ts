@@ -261,7 +261,11 @@ export const GUIDES: Guide[] = [
         ],
       },
       {
-        heading: 'Create a token',
+        heading: 'Connect from a single AI chat prompt',
+        paragraphs: ['For a registered OAuth-capable AI client, ask it to read https://neuroclass-swart.vercel.app/.well-known/neuroclass-mcp.json and configure NeuroClass using the published Streamable HTTP and OAuth details. Copy the universal setup prompt from your NeuroClass Integrations page when available. You must personally sign in to NeuroClass and approve access; clients that cannot add connectors from chat will show the one-time setup steps. Never share passwords or access tokens in a conversation. The OAuth connection initially exposes classroom and assessment metadata only.'],
+      },
+      {
+        heading: 'Create a token (legacy compatible clients)',
         steps: [
           'Sign in to NeuroClass.',
           'Open the account menu (top right) and choose “Connect AI (MCP)”. You can also go directly to /teacher/integrations or /student/integrations.',
