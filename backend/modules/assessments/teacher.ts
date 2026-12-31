@@ -4,7 +4,7 @@ import { badRequest, conflict, db, dbFail, forbidden, notFound, type AuthedUser 
 import { audit, requireTeacher } from '../core/access';
 import {
   availabilityOf, gradeCoding, integrityScore, questionInputSchema, readConfig, readSecurity, riskLevelFrom, summarizeAttempt, testMetaSchema,
-  toEditableQuestion, toStoredQuestion, validatePublication,
+  toEditableQuestion, toStoredQuestion, validatePublication, validateTestSchedule,
 } from './domain';
 import { countAttempts, loadQuestions, loadTest, loadTestCases, loadTestWithAccess, testSummary, TEST_COLUMNS, type TestRow } from './repo';
 import { evaluateAttemptCoding } from '../coding/service';
@@ -44,6 +44,8 @@ export async function listTeacherTests(classroomId: string, user: AuthedUser) {
 export async function createTest(classroomId: string, user: AuthedUser, raw: unknown) {
   await requireTeacher(classroomId, user);
   const meta = testMetaSchema.parse(raw);
+  const problem = validateTestSchedule(meta.scheduledStart, meta.scheduledEnd);
+  if (problem) throw badRequest(problem);
   const { data, error } = await db().from('tests').insert({
     classroom_id: classroomId,
     title: meta.title,
@@ -110,9 +112,10 @@ export async function updateTest(testId: string, user: AuthedUser, raw: unknown)
     patch.security = meta.security;
     patch.proctoring_enabled = meta.security.liveProctoring || meta.security.requireIdentityVerification;
   }
-  const start = (patch.scheduled_start ?? test.scheduled_start) as string | null;
-  const end = (patch.scheduled_end ?? test.scheduled_end) as string | null;
-  if (start && end && new Date(start) >= new Date(end)) throw badRequest('The end time must be after the start time.');
+  const start = meta.scheduledStart === undefined ? test.scheduled_start : meta.scheduledStart;
+  const end = meta.scheduledEnd === undefined ? test.scheduled_end : meta.scheduledEnd;
+  const problem = validateTestSchedule(start, end);
+  if (problem) throw badRequest(problem);
   const { data, error } = await db().from('tests').update(patch).eq('id', testId).select(TEST_COLUMNS).single();
   if (error) dbFail('update test', error);
   await audit({ actor: user.id, classroomId: test.classroom_id, entityType: 'test', entityId: testId, action: 'update', details: { fields: Object.keys(patch) } });

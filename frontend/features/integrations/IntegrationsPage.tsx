@@ -17,76 +17,10 @@ const MCP_ENDPOINT = (() => {
   return 'https://neuroclass-swart.vercel.app/api/mcp';
 })();
 
-const INTEGRATIONS_URL = (() => {
-  if (typeof window !== 'undefined') return `${window.location.origin}/app/integrations`;
-  return 'https://neuroclass-swart.vercel.app/app/integrations';
-})();
-
-const CLAUDE_DESKTOP = (token = 'nc_live_YOUR_TOKEN') => JSON.stringify({ mcpServers: { neuroclass: { url: MCP_ENDPOINT, headers: { Authorization: `Bearer ${token}` } } } }, null, 2);
-const CHATGPT_CONFIG = (token = 'nc_live_YOUR_TOKEN') => `URL: ${MCP_ENDPOINT}\nAuthentication: Custom\nHeader name: Authorization\nHeader value: Bearer ${token}`;
-const CURSOR_CONFIG = (token = 'nc_live_YOUR_TOKEN') => JSON.stringify({ mcpServers: { neuroclass: { url: MCP_ENDPOINT, env: { AUTHORIZATION: `Bearer ${token}` } } } }, null, 2);
-
-// A natural-language prompt the user can paste into Claude, ChatGPT or Cursor.
-// The agent reads it and walks the user through adding the MCP server, or (in
-// clients that support it, like Claude Desktop with filesystem access, or
-// Claude Code) adds it directly.
-const SETUP_PROMPT = (client: 'claude-desktop' | 'chatgpt' | 'cursor' | 'generic', token = 'nc_live_YOUR_TOKEN') => {
-  const hasToken = token !== 'nc_live_YOUR_TOKEN';
-  const tokenLine = hasToken
-    ? `My personal access token is: ${token}`
-    : `First open ${INTEGRATIONS_URL} in my browser, sign in, open "Connect AI (MCP)" and create a token. Paste it back here, then continue.`;
-  const intro = `Please connect me to the NeuroClass MCP server so you can act on my account (classrooms, tests, assignments, grading — whatever my role allows).`;
-  const endpointLine = `MCP endpoint: ${MCP_ENDPOINT}
-Transport: Streamable HTTP (JSON-RPC 2.0)
-Auth: Bearer token in the Authorization header`;
-  switch (client) {
-    case 'claude-desktop':
-      return `${intro}
-
-${tokenLine}
-
-Add this server to Claude Desktop:
-1. Open Settings → Developer → Edit Config (claude_desktop_config.json).
-2. Merge this block into "mcpServers":
-${CLAUDE_DESKTOP(token)}
-3. Save and restart Claude Desktop.
-4. Confirm the "neuroclass" tools appear in the tool picker and call tools/list once to list them.
-
-${endpointLine}`;
-    case 'chatgpt':
-      return `${intro}
-
-${tokenLine}
-
-Add this server to ChatGPT (Team/Enterprise or Plus with Developer Mode):
-1. Settings → Connectors → Add connector → Custom MCP server.
-2. URL: ${MCP_ENDPOINT}
-3. Authentication: Custom header; Header name: Authorization; Header value: Bearer <my token>
-4. Save, then confirm you can list my NeuroClass tools.
-
-${endpointLine}`;
-    case 'cursor':
-      return `${intro}
-
-${tokenLine}
-
-Add this server to Cursor:
-1. Settings → MCP → Add new MCP server.
-2. Paste:
-${CURSOR_CONFIG(token)}
-3. Save and reload. The NeuroClass tools should appear in Composer.
-
-${endpointLine}`;
-    default:
-      return `${intro}
-
-${tokenLine}
-
-${endpointLine}
-
-Please help me add this MCP server to my current client and verify it connects. If you can add it yourself (filesystem or CLI access), do so; otherwise walk me through the exact steps for this client.`;
-  }
-};
+const TOKEN_PLACEHOLDER = 'nc_live_YOUR_TOKEN';
+const CHATGPT_CONFIG = () => 'Endpoint: ' + MCP_ENDPOINT + '\nAuthentication: OAuth is required for a public ChatGPT connector. The personal-token endpoint does not support OAuth yet.';
+const CURSOR_CONFIG = () => JSON.stringify({ mcpServers: { neuroclass: { url: MCP_ENDPOINT, headers: { Authorization: 'Bearer ' + TOKEN_PLACEHOLDER } } } }, null, 2);
+const SETUP_PROMPT = (client: 'claude-desktop' | 'chatgpt' | 'cursor' | 'generic') => 'Help me connect NeuroClass to ' + client + '. Endpoint: ' + MCP_ENDPOINT + '. The server requires a personal Bearer token. Never ask me to paste it into chat; I will enter it directly in the trusted client credentials field. If the client does not support a fixed Authorization header, OAuth support is required. Verify the connection with tools/list and whoami.';
 
 const CodeBlock: React.FC<{ code: string; language?: string; label?: string }> = ({ code, language = 'json', label }) => {
   const toast = useToast();
@@ -102,7 +36,7 @@ const CodeBlock: React.FC<{ code: string; language?: string; label?: string }> =
 
 // Shows a one-paste prompt the user drops into Claude/ChatGPT/Cursor to get
 // the agent to walk them through (or do) the MCP setup on their end.
-const PromptBlock: React.FC<{ prompt: string; hasRealToken: boolean }> = ({ prompt, hasRealToken }) => {
+const PromptBlock: React.FC<{ prompt: string }> = ({ prompt }) => {
   const toast = useToast();
   const copy = async () => { try { await navigator.clipboard.writeText(prompt); toast.success('Prompt copied. Paste it into your AI client.'); } catch { toast.error('Couldn’t copy. Select the text and copy it manually.'); } };
   return (
@@ -112,9 +46,7 @@ const PromptBlock: React.FC<{ prompt: string; hasRealToken: boolean }> = ({ prom
         <Button size="sm" variant="primary" iconLeft={<Copy size={14} />} onClick={() => void copy()}>Copy prompt</Button>
       </div>
       <p className="mb-2 text-support text-ink-2">
-        {hasRealToken
-          ? 'Paste this straight into your AI client. It has your real token baked in and will guide the client through adding NeuroClass — in many clients it does it for you.'
-          : 'Create a token above first, then come back — the prompt will carry your token in. (Pasting this version still works: the client will ask you to create a token and come back.)'}
+        Copy these non-secret setup instructions. Enter your personal token only in the connector's secure credentials field, never in an AI chat.
       </p>
       <pre className="max-h-48 overflow-auto rounded border border-line bg-surface-2 p-2 text-support leading-5 text-ink-2 whitespace-pre-wrap break-words">{prompt}</pre>
     </div>
@@ -160,7 +92,7 @@ export const IntegrationsPage: React.FC = () => {
     } catch (e) { toast.error((e as Error).message); }
   };
 
-  const tokenValue = issued?.token ?? 'nc_live_YOUR_TOKEN';
+  const tokenValue = TOKEN_PLACEHOLDER;
   const tabs = [
     { id: 'claude-desktop', label: 'Claude Desktop' },
     { id: 'chatgpt', label: 'ChatGPT' },
@@ -176,7 +108,7 @@ export const IntegrationsPage: React.FC = () => {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 id="mcp-overview" className="text-card text-ink">NeuroClass MCP server</h2>
-            <p className="mt-1 text-support text-ink-2">The Model Context Protocol (MCP) is how AI clients call tools. The NeuroClass MCP server lets any MCP-capable client do what you can do in the app — nothing more. Teacher tokens act as a teacher, student tokens act as a student. <a className="text-primary hover:underline" href="/help" onClick={(e) => { e.preventDefault(); window.open('/help', '_blank', 'noopener'); }}>See the setup guide</a>.</p>
+            <p className="mt-1 text-support text-ink-2">The Model Context Protocol (MCP) is how AI clients call tools. The NeuroClass MCP server lets any MCP-capable client do what you can do in the app — nothing more. Teacher tokens act as a teacher, student tokens act as a student. <a className="text-primary hover:underline" href="/help/mcp-integration" onClick={(e) => { e.preventDefault(); window.open('/help/mcp-integration', '_blank', 'noopener'); }}>See the setup guide</a>.</p>
           </div>
           <Badge tone="primary">Role: {userRole ?? 'none'}</Badge>
         </div>
@@ -197,7 +129,7 @@ export const IntegrationsPage: React.FC = () => {
         </div>
         {loadError ? <div className="p-4"><ErrorState message={loadError} onRetry={() => void load()} /></div>
           : tokens === null ? <div className="space-y-3 p-4"><Skeleton className="h-10" rounded="control" /><Skeleton className="h-10" rounded="control" /></div>
-          : tokens.length === 0 ? <div className="p-4"><EmptyState title="No tokens yet" body="Create a token and paste it into Claude, ChatGPT or another MCP client." action={<Button onClick={() => setCreating(true)}>Create your first token</Button>} /></div>
+          : tokens.length === 0 ? <div className="p-4"><EmptyState title="No tokens yet" body="Create a token and enter it only in a compatible client’s private credentials field." action={<Button onClick={() => setCreating(true)}>Create your first token</Button>} /></div>
           : <DataTable
               caption="Your personal access tokens"
               rows={tokens}
@@ -221,44 +153,41 @@ export const IntegrationsPage: React.FC = () => {
           <TabPanel tabId={tab} idPrefix="mcp-client" className="pt-4">
             {tab === 'claude-desktop' && (
               <div className="flex flex-col gap-3">
-                <PromptBlock prompt={SETUP_PROMPT('claude-desktop', tokenValue)} hasRealToken={Boolean(issued)} />
+                <PromptBlock prompt={SETUP_PROMPT('claude-desktop')} />
                 <p className="text-support text-ink-3">Or set it up by hand:</p>
                 <ol className="list-decimal space-y-1 pl-6 text-body text-ink-2">
-                  <li>Open Claude Desktop, then <strong className="text-ink">Settings → Developer → Edit Config</strong>.</li>
-                  <li>Merge the snippet below into <code className="font-mono">claude_desktop_config.json</code>.</li>
-                  <li>Save and restart Claude Desktop. NeuroClass appears in the tools menu.</li>
+                  <li>In Claude, open Explore / Plugins or Customize, then Connectors, Add, Custom.</li>
+                  <li>Use the MCP endpoint above. Choose No sign-in only when you also add a private request header named Authorization.</li>
+                  <li>Enter Bearer followed by a space and your personal token in the header value. Save, then verify tools/list and whoami.</li>
+                  <li>If you see HTTP 401, check the header, token expiry and revocation. Recreate the custom connector if its sign-in choice is wrong. URL-only desktop JSON is not supported.</li>
                 </ol>
-                <CodeBlock code={CLAUDE_DESKTOP(tokenValue)} label="claude_desktop_config.json" />
+                <CodeBlock code={`URL: ${MCP_ENDPOINT}\nHeader: Authorization\nValue: Bearer ${TOKEN_PLACEHOLDER}`} language="text" label="Remote custom connector" />
+                <p className="text-support text-ink-3">If a token was pasted into chat, revoke it and create a new one. <a className="text-primary hover:underline" href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp" target="_blank" rel="noopener noreferrer">Claude setup help</a>.</p>
               </div>
             )}
             {tab === 'chatgpt' && (
               <div className="flex flex-col gap-3">
-                <PromptBlock prompt={SETUP_PROMPT('chatgpt', tokenValue)} hasRealToken={Boolean(issued)} />
+                <PromptBlock prompt={SETUP_PROMPT('chatgpt')} />
                 <p className="text-support text-ink-3">Or set it up by hand:</p>
-                <ol className="list-decimal space-y-1 pl-6 text-body text-ink-2">
-                  <li>Open <strong className="text-ink">Settings → Connectors</strong> in ChatGPT (Team, Enterprise or Plus with Developer Mode).</li>
-                  <li>Choose <strong className="text-ink">Add connector</strong>, then <strong className="text-ink">Custom MCP server</strong>.</li>
-                  <li>Enter the details below. ChatGPT handles the authentication header.</li>
-                </ol>
-                <CodeBlock code={CHATGPT_CONFIG(tokenValue)} language="text" label="Custom connector" />
-                <InfoCard tone="info" title="Haven’t got the Connectors section?">Custom MCP servers are available on Team, Enterprise and Plus with Developer Mode. Free accounts can use NeuroClass through Claude or Cursor instead.</InfoCard>
+                <CodeBlock code={CHATGPT_CONFIG()} language="text" label="Current connector compatibility" />
+                <InfoCard tone="info" title="Public ChatGPT connector not yet available">Do not choose No authentication for this protected endpoint. Public listing requires OAuth; use a client that supports a private Bearer header in the meantime.</InfoCard>
               </div>
             )}
             {tab === 'cursor' && (
               <div className="flex flex-col gap-3">
-                <PromptBlock prompt={SETUP_PROMPT('cursor', tokenValue)} hasRealToken={Boolean(issued)} />
+                <PromptBlock prompt={SETUP_PROMPT('cursor')} />
                 <p className="text-support text-ink-3">Or set it up by hand:</p>
                 <ol className="list-decimal space-y-1 pl-6 text-body text-ink-2">
                   <li>In Cursor, open <strong className="text-ink">Settings → MCP → Add new MCP server</strong>.</li>
                   <li>Paste the configuration below.</li>
                   <li>Save. The NeuroClass tools appear in the Composer agent.</li>
                 </ol>
-                <CodeBlock code={CURSOR_CONFIG(tokenValue)} label="Cursor MCP configuration" />
+                <CodeBlock code={CURSOR_CONFIG()} label="Cursor MCP configuration" />
               </div>
             )}
             {tab === 'other' && (
               <div className="flex flex-col gap-3">
-                <PromptBlock prompt={SETUP_PROMPT('generic', tokenValue)} hasRealToken={Boolean(issued)} />
+                <PromptBlock prompt={SETUP_PROMPT('generic')} />
                 <p className="text-support text-ink-3">Or set it up by hand:</p>
                 <p className="text-body text-ink-2">Any MCP-compatible client works. Point it at the NeuroClass MCP endpoint with a Bearer token in the Authorization header.</p>
                 <dl className="grid gap-2 sm:grid-cols-[auto_1fr] text-body">
@@ -297,7 +226,7 @@ export const IntegrationsPage: React.FC = () => {
           </div>
         </div>
         <CardFooter>
-          <a href="/help" className="text-primary hover:underline inline-flex items-center gap-1" target="_blank" rel="noopener">Setup guide and tool list <ExternalLink size={14} /></a>
+          <a href="/help/mcp-integration" className="text-primary hover:underline inline-flex items-center gap-1" target="_blank" rel="noopener">Setup guide and tool list <ExternalLink size={14} /></a>
         </CardFooter>
       </Card>
 
@@ -323,9 +252,9 @@ export const IntegrationsPage: React.FC = () => {
         {issued && <>
           <CodeBlock code={issued.token} language="text" label="Token" />
           <div className="mt-4">
-            <PromptBlock prompt={SETUP_PROMPT(tab === 'chatgpt' || tab === 'cursor' || tab === 'claude-desktop' ? tab : 'generic', issued.token)} hasRealToken={true} />
+            <PromptBlock prompt={SETUP_PROMPT(tab === 'chatgpt' || tab === 'cursor' || tab === 'claude-desktop' ? tab : 'generic')} />
           </div>
-          <p className="mt-3 text-support text-ink-2">The token acts as your NeuroClass account. Treat it like a password: don’t commit it to source control or paste it into a public chat.</p>
+          <p className="mt-3 text-support text-ink-2">The token acts as your NeuroClass account. Treat it like a password: don’t commit it to source control or paste it into any AI chat.</p>
         </>}
       </Modal>
     </PageBody>

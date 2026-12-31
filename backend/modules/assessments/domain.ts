@@ -202,6 +202,11 @@ export const testMetaSchema = z.object({
 });
 export type TestMeta = z.infer<typeof testMetaSchema>;
 
+/** Drafts may be unscheduled; when both dates exist, closing must follow opening. */
+export function validateTestSchedule(start?: string | null, end?: string | null): string | null {
+  return start && end && Date.parse(start) >= Date.parse(end) ? 'The end time must be after the start time.' : null;
+}
+
 export function readConfig(raw: unknown): TestConfig {
   const parsed = testConfigSchema.safeParse(raw ?? {});
   return parsed.success ? parsed.data : testConfigSchema.parse({});
