@@ -4,6 +4,8 @@ NeuroClass is an AI-assisted classroom platform: classrooms with join codes, Fac
 
 **Official website:** [neuroclass.pages.dev](https://neuroclass.pages.dev/) · [About NeuroClass](https://neuroclass.pages.dev/about) · [Classroom guides](https://neuroclass.pages.dev/help).
 
+Project history: Team NeuroClass won first prize at AlgoVerse 2026 in Pune, India. See the [college's August 2026 Samvaad record, p. 22](https://www.pccoepune.com/pdf/samvaad/Samvaad-5%2810%29-August-2026.pdf#page=22), and the [official NeuroClass AI Classroom YouTube channel](https://www.youtube.com/@NeuroClassAIClassroom). This award relates to the earlier student project rather than a certification of the current application.
+
 This repository is the single, consolidated codebase. The former standalone `test_creation` portal has been merged in (see [docs/IMPLEMENTATION_REPORT.md](docs/IMPLEMENTATION_REPORT.md)); it is no longer deployed separately.
 
 | Part | Folder | Deploys to |

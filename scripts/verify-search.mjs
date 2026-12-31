@@ -51,6 +51,9 @@ assert(home.find(x=>x['@type']==='WebSite').alternateName.includes('NeuroClass A
 const officialChannel = 'https://www.youtube.com/@NeuroClassAIClassroom';
 assert.deepEqual(home.find(x=>x['@type']==='Organization').sameAs,[officialChannel]);
 assert(file('about.html').includes('href="'+officialChannel+'"'));
+
+assert(file('about.html').includes('https://www.pccoepune.com/pdf/samvaad/Samvaad-5%2810%29-August-2026.pdf#page=22'));
+assert(file('help/engineering-college-internal-assessments-india.html').includes('Ready-to-adapt Python lab test: loops and lists'));
 assert(!('aggregateRating' in app) && !('offers' in app),'do not invent software ratings or prices');
 const llms=file('llms.txt');
 const llmsLinks=[...llms.matchAll(/\]\((https:\/\/[^)]+)\):/g)].map(m=>m[1]);

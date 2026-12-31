@@ -34,6 +34,18 @@ export const GUIDES: Guide[] = [
         paragraphs: ['Explain the rubric before the test. Keep practice samples separate from hidden grading cases. Do not treat browser-only previews as trusted final grades. If the judge is unavailable, communicate a fair manual-review or rescheduling plan.']
       },
       {
+        heading: 'Ready-to-adapt Python lab test: loops and lists',
+        paragraphs: [
+          'Here is an original example teachers can adapt to a 30-minute practice or internal assessment. Publish the problem and marking criteria, but write separate unseen cases for final grading.',
+          'Coding problem: given an integer n (1 to 1000), followed by n space-separated integers between -10000 and 10000, print the sum of the positive even integers. Print 0 if none qualify. Example input: 5 followed by -2 3 4 0 8; expected output: 12. Another example: 3 followed by -1 1 3; expected output: 0.'
+        ],
+        bullets: [
+          'Concept questions (5 marks): explain the difference between a list and a loop; explain why a condition checking both positivity and divisibility by two is needed.',
+          'Coding task (15 marks): input parsing (3), correct positivity and even-number checks (5), accumulation and output (4), handling a list with no qualifying values (3). Consider negative values, zero, repeated values and the maximum permitted input size when designing unseen cases.',
+          'Written explanation (5 marks): describe the algorithm (3) and explain time and space usage in your chosen implementation (2). Review reasoning manually; use an approved alternative if automatic grading is unavailable.'
+        ]
+      },
+      {
         heading: 'Prepare a classroom test in NeuroClass',
         steps: [
           'Create a classroom for the subject or lab batch and share its join code with enrolled students.',
