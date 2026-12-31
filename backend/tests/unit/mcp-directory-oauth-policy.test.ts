@@ -33,3 +33,5 @@ describe('directory OAuth policy',()=>{
   expect(url.searchParams.has('access_token')).toBe(false);
  });
 });
+
+it('binds RFC 9207 issuer to the resource origin and returns it on the exact callback',()=>{const grant=authorizeDirectoryQuery(query,clients,resource);const code=createDirectorySecret('nc_code_');expect(new URL(approvedRedirect(grant,code,'https://fixture.invalid')).searchParams.get('iss')).toBe('https://fixture.invalid');expect(()=>approvedRedirect(grant,code,'https://attacker.invalid')).toThrow();});

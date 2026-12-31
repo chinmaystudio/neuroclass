@@ -1,6 +1,8 @@
 -- Candidate additive OAuth storage for the directory MCP only.
 -- STAGING ONLY until migration/rollback and security review are completed.
 BEGIN;
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '15s';
 CREATE TABLE public.nc_mcp_oauth_grants (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,

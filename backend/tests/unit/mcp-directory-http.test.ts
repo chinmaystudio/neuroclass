@@ -3,7 +3,7 @@ const { issueDirectoryCode,resolveDirectoryGrant,exchangeDirectoryCode,refreshDi
  issueDirectoryCode:vi.fn(),resolveDirectoryGrant:vi.fn(),exchangeDirectoryCode:vi.fn(),refreshDirectoryAccess:vi.fn(),revokeDirectoryGrant:vi.fn(),
  authenticate:vi.fn(),roleOfUser:vi.fn(),callDirectoryTool:vi.fn(),
 }));
-vi.mock('../../modules/mcp/directory-oauth-service',()=>({CLAUDE_CLIENT:{id:'neuroclass-claude',label:'Claude',redirectUri:'https://claude.ai/api/mcp/auth_callback',scopes:['classrooms:read','assessments:read','drafts:write']},issueDirectoryCode,resolveDirectoryGrant,exchangeDirectoryCode,refreshDirectoryAccess,revokeDirectoryGrant}));
+vi.mock('../../modules/mcp/directory-oauth-service',()=>({CLAUDE_CLIENT:{id:'neuroclass-claude',label:'Claude',redirectUri:'https://claude.ai/api/mcp/auth_callback',scopes:['classrooms:read','assessments:read','drafts:write']},CHATGPT_CLIENT:{id:'neuroclass-chatgpt',label:'ChatGPT',redirectUri:'https://chatgpt.com/connector_platform_oauth_redirect',scopes:['classrooms:read','assessments:read','drafts:write']},issueDirectoryCode,resolveDirectoryGrant,exchangeDirectoryCode,refreshDirectoryAccess,revokeDirectoryGrant}));
 vi.mock('../../modules/core/http',async (original)=>({...await original<typeof import('../../modules/core/http')>(),authenticate}));
 vi.mock('../../modules/mcp/tools',()=>({roleOfUser,callTool:vi.fn()}));
 vi.mock('../../modules/mcp/public-tools',()=>({DIRECTORY_SCOPES:['classrooms:read','assessments:read','drafts:write'],directoryTools:()=>[{name:'list_classrooms',securitySchemes:[{scopes:['classrooms:read']}]},{name:'create_test_draft',securitySchemes:[{scopes:['drafts:write']}]}],callDirectoryTool}));
@@ -38,11 +38,20 @@ describe('disabled by default and Claude OAuth HTTP endpoints',()=>{
    expect(beginAuthorization(new Request(url+'&state=replace')).status).toBe(400);
    expect(beginAuthorization(new Request(issuer+'/api/mcp/oauth/authorize?'+new URLSearchParams({...query,redirect_uri:'https://evil.invalid/'}))).status).toBe(400);
  });
+ it('supports only the exact ChatGPT callback and required resource after its separate flag is enabled',()=>{
+   const chat={...query,client_id:'neuroclass-chatgpt',redirect_uri:'https://chatgpt.com/connector_platform_oauth_redirect'};
+   const mk=(x:any)=>new Request(issuer+'/api/mcp/oauth/authorize?'+new URLSearchParams(x));
+   expect(beginAuthorization(mk(chat)).status).toBe(400);
+   vi.stubEnv('NEUROCLASS_DIRECTORY_CHATGPT_ENABLED','true');
+   expect(beginAuthorization(mk(chat)).status).toBe(303);
+   expect(beginAuthorization(mk({...chat,redirect_uri:chat.redirect_uri+'/evil'})).status).toBe(400);
+   vi.stubEnv('NEUROCLASS_DIRECTORY_CHATGPT_ENABLED','false');
+ });
  it('rejects cross-origin consent and never grants on decline',async()=>{
    const mk=(origin:string,approved:boolean)=>new Request(issuer+'/api/mcp/oauth/consent',{method:'POST',headers:{origin,'content-type':'application/json',authorization:'Bearer fixture'},body:JSON.stringify({approved,query})});
    expect((await consent(mk('https://evil.invalid',true))).status).toBe(403);
    const declined=await consent(mk(frontend,false));
-   expect(await declined.json()).toMatchObject({redirect:query.redirect_uri+'?error=access_denied&state='+query.state});
+   expect(await declined.json()).toMatchObject({redirect:query.redirect_uri+'?error=access_denied&state='+query.state+'&iss='+encodeURIComponent(issuer)});
    expect(issueDirectoryCode).not.toHaveBeenCalled();
    const accepted=await consent(mk(frontend,true));expect(accepted.status).toBe(200);expect(issueDirectoryCode).toHaveBeenCalledTimes(1);
  });

@@ -49,11 +49,12 @@ export function hashDirectorySecret(value:unknown,prefix:'nc_code_'|'nc_access_'
   if(typeof value!=='string'||!value.startsWith(prefix)||!tokenPattern.test(value.slice(prefix.length)))return null;
   return createHash('sha256').update(value,'ascii').digest('hex');
 }
-export function approvedRedirect(authorization:DirectoryAuthorization,code:string):string {
+export function approvedRedirect(authorization:DirectoryAuthorization,code:string,issuer?:string):string {
   if(!hashDirectorySecret(code,'nc_code_')) throw new Error('Invalid authorization code.');
   if(!httpsUrl(authorization.redirectUri)) throw new Error('Invalid redirect.');
   const url=new URL(authorization.redirectUri);
   if(url.searchParams.has('code')||url.searchParams.has('state')||url.searchParams.has('error'))throw new Error('Callback URL has reserved parameters.');
   url.searchParams.set('code',code);url.searchParams.set('state',authorization.state);
+  if(issuer){if(!httpsUrl(issuer+'/')||new URL(authorization.resource).origin!==issuer)throw new Error('Invalid OAuth issuer.');url.searchParams.set('iss',issuer)}
   return url.href;
 }

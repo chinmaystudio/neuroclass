@@ -116,7 +116,7 @@ export const IntegrationsPage: React.FC = () => {
         </dl>
       </Card>
 
-      {import.meta.env.VITE_NEUROCLASS_DIRECTORY_OAUTH_ENABLED === 'true' && <ClaudeOAuthSetup />}
+      <ClaudeOAuthSetup />
 
       <Card as="section" padding="none" className="mt-4" aria-labelledby="tokens">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-2 px-5 py-4">

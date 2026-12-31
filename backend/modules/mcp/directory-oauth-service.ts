@@ -13,6 +13,7 @@ export const CLAUDE_CLIENT: DirectoryClient = {
   redirectUri: 'https://claude.ai/api/mcp/auth_callback',
   scopes: DIRECTORY_SCOPES,
 };
+export const CHATGPT_CLIENT: DirectoryClient = { id:'neuroclass-chatgpt',label:'ChatGPT',redirectUri:'https://chatgpt.com/connector_platform_oauth_redirect',scopes:DIRECTORY_SCOPES };
 const HOUR=3600, DAYS=30*24*HOUR, CODE_TTL=300;
 const validScope=(x: unknown): x is DirectoryScope => typeof x==='string' && (DIRECTORY_SCOPES as readonly string[]).includes(x);
 const fail=()=>new ApiError(400,'Invalid or expired authorization grant.','invalid_grant');
@@ -26,7 +27,7 @@ function response(pair: ReturnType<typeof hashes>, scopes: unknown) {
 }
 
 /** Only call from an explicitly approved first-party consent request, after verifying its session and origin. */
-export async function issueDirectoryCode(user:AuthedUser,request:unknown,resource:string,clients:readonly DirectoryClient[]=[CLAUDE_CLIENT]) {
+export async function issueDirectoryCode(user:AuthedUser,request:unknown,resource:string,clients:readonly DirectoryClient[]=[CLAUDE_CLIENT],issuer?:string) {
   rateLimit('mcp-oauth-consent:'+user.id,10,60_000);
   const authorization=authorizeDirectoryQuery(request,clients,resource);
   const role=await roleOfUser(user);
@@ -39,7 +40,7 @@ export async function issueDirectoryCode(user:AuthedUser,request:unknown,resourc
     code_expires_at:new Date(Date.now()+CODE_TTL*1000).toISOString(),expires_at:new Date(Date.now()+DAYS*1000).toISOString(),
   });
   if(error) throw new ApiError(503,'Unable to start connector authorization.','unavailable');
-  return approvedRedirect(authorization,code);
+  return approvedRedirect(authorization,code,issuer);
 }
 
 export async function exchangeDirectoryCode(input:{client_id:string;redirect_uri:string;code:string;code_verifier:string;resource:string},resource:string,clients:readonly DirectoryClient[]=[CLAUDE_CLIENT]) {
@@ -69,8 +70,10 @@ export async function resolveDirectoryGrant(token:string,resource:string):Promis
   if(!hash) return null;
   const {data:r,error}=await db().from('nc_mcp_oauth_grants').select('user_id,scopes,revoked_at,expires_at,access_expires_at,resource,code_consumed_at')
     .eq('access_hash',hash).eq('resource',resource).maybeSingle();
-  if(error||!r||r.revoked_at||!r.code_consumed_at||r.resource!==resource||!(Date.parse(r.expires_at)>Date.now())||!(Date.parse(r.access_expires_at)>Date.now())||!Array.isArray(r.scopes)||!r.scopes.length||!r.scopes.every(validScope))return null;
-  const {data:profile}=await db().from('users').select('uid,email,role').eq('uid',r.user_id).maybeSingle();
+  if(error) throw new ApiError(503,'Connector authentication is temporarily unavailable.','unavailable');
+  if(!r||r.revoked_at||!r.code_consumed_at||r.resource!==resource||!(Date.parse(r.expires_at)>Date.now())||!(Date.parse(r.access_expires_at)>Date.now())||!Array.isArray(r.scopes)||!r.scopes.length||!r.scopes.every(validScope))return null;
+  const {data:profile,error:profileError}=await db().from('users').select('uid,email,role').eq('uid',r.user_id).maybeSingle();
+  if(profileError) throw new ApiError(503,'Connector authentication is temporarily unavailable.','unavailable');
   if(!profile||profile.uid!==r.user_id||!['teacher','student'].includes(profile.role))return null;
   const user:AuthedUser={id:profile.uid,email:profile.email??null,user:{id:profile.uid,email:profile.email,aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{role:profile.role},created_at:''} as User};
   return {user,scopes:r.scopes.filter((scope: DirectoryScope)=>profile.role==='teacher'||scope!=='drafts:write')};
