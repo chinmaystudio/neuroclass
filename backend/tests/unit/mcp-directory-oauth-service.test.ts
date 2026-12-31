@@ -10,7 +10,7 @@ const query={client_id:CLAUDE_CLIENT.id,redirect_uri:CLAUDE_CLIENT.redirectUri,r
 let grant:any,profile:any,rpc:ReturnType<typeof vi.fn>,from:ReturnType<typeof vi.fn>,insert:ReturnType<typeof vi.fn>,update:ReturnType<typeof vi.fn>,filters:any[];
 beforeEach(()=>{
   roleOfUser.mockResolvedValue('teacher');
-  grant={user_id:uid,scopes:['classrooms:read','drafts:write'],revoked_at:null,expires_at:new Date(Date.now()+100000).toISOString(),access_expires_at:new Date(Date.now()+100000).toISOString(),resource,code_consumed_at:new Date().toISOString()};
+  grant={client_id:CLAUDE_CLIENT.id,user_id:uid,scopes:['classrooms:read','drafts:write'],revoked_at:null,expires_at:new Date(Date.now()+100000).toISOString(),access_expires_at:new Date(Date.now()+100000).toISOString(),resource,code_consumed_at:new Date().toISOString()};
   profile={uid,email:user.email,role:'teacher'}; filters=[];
   insert=vi.fn(async()=>({error:null}));
   update=vi.fn(()=>chain('nc_mcp_oauth_grants'));

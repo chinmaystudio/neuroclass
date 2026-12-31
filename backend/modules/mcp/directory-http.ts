@@ -1,4 +1,5 @@
 /** Feature-gated Claude custom MCP OAuth endpoints. No production activation by default. */
+import { READ_SCOPES, extraClients, registerConnector, setupPrompt } from './connector-setup';
 import { z } from 'zod';
 import { authenticate,ApiError,rateLimit } from '../core/http';
 import { readBoundedJson } from '../../lib/boundedRequest';
@@ -31,20 +32,39 @@ function params(input:URLSearchParams) {
   for(const [k,v] of input){if(Object.prototype.hasOwnProperty.call(result,k)||['__proto__','constructor','prototype'].includes(k))throw new Error('Duplicate or invalid parameter');result[k]=v;}
   return result;
 }
-function eligibleClients(){const clients=[CLAUDE_CLIENT,...(process.env.NEUROCLASS_DIRECTORY_CHATGPT_ENABLED==='true'?[CHATGPT_CLIENT]:[])];return clients.map(client=>({...client,scopes:client.scopes.filter(scope=>scope==='drafts:write'?process.env.NEUROCLASS_DIRECTORY_DRAFTS_ENABLED==='true':scope.startsWith('teacher:')?process.env.NEUROCLASS_DIRECTORY_TEACHER_ENABLED==='true':true)}))}
+function eligibleClients(){const clients=[CLAUDE_CLIENT,...(process.env.NEUROCLASS_DIRECTORY_CHATGPT_ENABLED==='true'?[CHATGPT_CLIENT]:[]), ...extraClients(process.env.NEUROCLASS_DIRECTORY_EXTRA_CLIENTS,[CLAUDE_CLIENT,CHATGPT_CLIENT])];return clients.map(client=>({...client,scopes:client.scopes.filter(scope=>scope==='drafts:write'?process.env.NEUROCLASS_DIRECTORY_DRAFTS_ENABLED==='true':scope.startsWith('teacher:')?process.env.NEUROCLASS_DIRECTORY_TEACHER_ENABLED==='true':true)}))}
 function validatedQuery(input:unknown,resource:string):DirectoryAuthorization{
   const q=z.record(z.string()).parse(input);
   // A ChatGPT login hint is never proof of identity and should not be forwarded.
   if(q.login_hint!==undefined){if(q.login_hint.length>320)throw Error('Invalid login hint');delete q.login_hint;}
+  if(q.response_mode==='query')delete q.response_mode;
+  if(q.scope==='')delete q.scope;
   if(q.client_id===CHATGPT_CLIENT.id&&!q.resource)throw Error('Resource indicator required.');
-  return authorizeDirectoryQuery({...q,resource:q.resource??resource,scope:q.scope??'classrooms:read assessments:read'},eligibleClients(),resource);
+  return authorizeDirectoryQuery({...q,resource:q.resource??resource,scope:q.scope??READ_SCOPES.join(' ')},eligibleClients(),resource);
 }
 function canonicalQuery(a:DirectoryAuthorization) {
   return {client_id:a.clientId,redirect_uri:a.redirectUri,resource:a.resource,state:a.state,code_challenge:a.codeChallenge,code_challenge_method:'S256',response_type:'code',scope:a.scopes.join(' ')};
 }
+export function registerClient(request: Request) {
+  if (!config()) return disabled();
+  return mcpRequest(request.signal, MCP_BUDGETS, async () => {
+    try {
+      rateLimit('directory-register', 120, 60_000);
+      if (request.headers.has('authorization') ||
+          request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+        return jsonResponse({error:'invalid_client_metadata'}, 400);
+      }
+      const body = await mcpPhase('body', MCP_BUDGETS.bodyMs, () =>
+        readBoundedJson(request, 8192, currentMcpSignal()));
+      const result = registerConnector(body, eligibleClients());
+      return jsonResponse(result.body, result.status);
+    } catch (e) { return error(e); }
+  });
+}
+
 export function authorizationMetadata(){
   const c=config();if(!c)return disabled();
-  return jsonResponse({issuer:c.issuer,authorization_endpoint:c.authorization,token_endpoint:c.token,response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],code_challenge_methods_supported:['S256'],token_endpoint_auth_methods_supported:['none'],authorization_response_iss_parameter_supported:true,scopes_supported:eligibleClients()[0].scopes});
+  return jsonResponse({issuer:c.issuer,registration_endpoint:c.issuer+'/api/mcp/oauth/register',authorization_endpoint:c.authorization,token_endpoint:c.token,response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],code_challenge_methods_supported:['S256'],token_endpoint_auth_methods_supported:['none'],authorization_response_iss_parameter_supported:true,scopes_supported:eligibleClients()[0].scopes});
 }
 export function resourceMetadata(request?:Request){
   const c=config();if(!c)return disabled();
@@ -53,9 +73,15 @@ export function resourceMetadata(request?:Request){
 /** Public setup instructions for agents; no authentication credentials or account data. */
 export function connectionManifest(request?:Request){
   const c=config();if(!c)return disabled();
-  const clients=eligibleClients().map(client=>({name:client.label,client_id:client.id,redirect_uri:client.redirectUri,token_endpoint_auth_method:'none',scopes:client.scopes}));
-  const setup='Use my connected NeuroClass MCP only and list my classrooms. If not connected and native connector setup is available, add the Streamable HTTP URL '+c.resource+' using OAuth authorization code with PKCE S256 and the registered client ID for this app; no secret. The user must approve the first-party consent. If native setup is unavailable, stop and explain the one-time connector-settings step. Never ask for passwords or tokens, browse GitHub, open my PC, use a terminal, or repeatedly retry. Teacher scopes require explicit approval.';
-  return jsonResponse({name:'NeuroClass',transport:'streamable-http',url:c.resource,oauth:{authorization_server:c.issuer,authorization_server_metadata:c.issuer+'/.well-known/oauth-authorization-server',resource_metadata:c.metadata,authorization_endpoint:c.authorization,token_endpoint:c.token,grant_type:'authorization_code',pkce_method:'S256',client_registration:'provided',registered_clients:clients,user_consent_required:true},setup_prompt:setup,drafts_enabled:process.env.NEUROCLASS_DIRECTORY_DRAFTS_ENABLED==='true',teacher_management_enabled:process.env.NEUROCLASS_DIRECTORY_TEACHER_ENABLED==='true'},200,request?.headers.get('origin')===c.frontend?{'Access-Control-Allow-Origin':c.frontend,Vary:'Origin'}:{});
+  const approved=eligibleClients();
+  const clients=approved.map(client=>({name:client.label,client_id:client.id,redirect_uri:client.redirectUri,token_endpoint_auth_method:'none',scopes:client.scopes}));
+  const setup=setupPrompt(c.resource,approved);
+  const prompts:Record<string,string>={read:setup};
+  const management=approved[0].scopes.find(s=>s==='teacher:manage');
+  const records=approved[0].scopes.find(s=>s==='teacher:records');
+  if(management)prompts.manage=setupPrompt(c.resource,approved,[...READ_SCOPES,management]);
+  if(management&&records)prompts.records=setupPrompt(c.resource,approved,[...READ_SCOPES,management,records]);
+  return jsonResponse({name:'NeuroClass',transport:'streamable-http',url:c.resource,oauth:{authorization_server:c.issuer,authorization_server_metadata:c.issuer+'/.well-known/oauth-authorization-server',resource_metadata:c.metadata,authorization_endpoint:c.authorization,token_endpoint:c.token,grant_type:'authorization_code',pkce_method:'S256',client_registration:'provided',automatic_registration:true,registration_endpoint:c.issuer+'/api/mcp/oauth/register',registration_policy:'exact-approved-redirect',registered_clients:clients,user_consent_required:true},setup_prompt:setup,setup_prompts:prompts,drafts_enabled:process.env.NEUROCLASS_DIRECTORY_DRAFTS_ENABLED==='true',teacher_management_enabled:process.env.NEUROCLASS_DIRECTORY_TEACHER_ENABLED==='true'},200,request?.headers.get('origin')===c.frontend?{'Access-Control-Allow-Origin':c.frontend,Vary:'Origin'}:{});
 }
 export function beginAuthorization(request:Request){
   const c=config();if(!c)return disabled();
@@ -140,24 +166,36 @@ async function directoryMcpBounded(request:Request){
   const bearer=/^Bearer (\S+)$/i.exec(request.headers.get('authorization')??'')?.[1];
   let resolved;
   try{resolved=bearer?await mcpPhase('authentication',MCP_BUDGETS.authMs,()=>resolveDirectoryGrant(bearer,c.resource)):null}catch{return jsonResponse({error:'temporarily_unavailable'},503,{...cors,'Retry-After':'5'})}
-  const grant=resolved?{...resolved,scopes:resolved.scopes.filter(s=>eligibleClients()[0].scopes.includes(s))}:null;
-  if(!grant)return jsonResponse({error:'unauthorized'},401,{...cors,'WWW-Authenticate':'Bearer resource_metadata="'+c.metadata+'"'});
+  const policy = resolved && eligibleClients().find(client => client.id === resolved.clientId);
+  const grant=resolved && policy ? {...resolved,scopes:resolved.scopes.filter(s=>policy.scopes.includes(s))}:null;
+  if(!grant?.scopes.length)return jsonResponse({error:'unauthorized'},401,{...cors,'WWW-Authenticate':'Bearer resource_metadata="'+c.metadata+'", scope="'+READ_SCOPES.join(' ')+'"'});
   if(request.method==='GET')return jsonResponse({error:'method_not_allowed'},405,{...cors,Allow:'POST, OPTIONS'});
   try{
     rateLimit('directory-mcp:'+grant.user.id,60,60_000);
     const raw=await mcpPhase('body',MCP_BUDGETS.bodyMs,()=>readBoundedJson(request,1_000_000,currentMcpSignal()));
-    const r=z.object({jsonrpc:z.literal('2.0'),id:z.union([z.string(),z.number(),z.null()]).optional(),method:z.string().max(128),params:z.unknown().optional()}).strict().parse(raw);
+    const r=z.object({jsonrpc:z.literal('2.0'),id:z.union([z.string(),z.number(),z.null()]).optional(),method:z.string().max(128),params:z.unknown().optional(),_meta:z.record(z.unknown()).optional()}).strict().parse(raw);
+    const incoming = request.headers.get('MCP-Protocol-Version');
+    if (incoming !== null && !['2025-03-26','2025-06-18','2025-11-25'].includes(incoming))
+      return jsonResponse({error:'unsupported_protocol_version'},400,cors);
     if(r.id===undefined)return new Response(null,{status:202,headers:{...headers,...cors}});
-    const reply=(result:unknown)=>jsonResponse({jsonrpc:'2.0',id:r.id,result},200,{...cors,'Mcp-Protocol-Version':'2025-06-18'});
-    if(r.method==='initialize')return reply({protocolVersion:'2025-06-18',capabilities:{tools:{listChanged:false}},serverInfo:{name:'neuroclass-directory',version:'1.0.0'},instructions:'NeuroClass lets you list classrooms and assessment metadata; teachers with explicitly authorized management scopes can create, edit, publish and grade their own classroom assessments. Obtain explicit approval before consequential actions.'});
+    const requested = r.method === 'initialize'
+      ? (r.params as {protocolVersion?: unknown} | null)?.protocolVersion
+      : incoming ?? '2025-03-26';
+    const version = requested === '2025-11-25' || requested === '2025-03-26' ? requested : '2025-06-18';
+    const reply=(result:unknown)=>jsonResponse({jsonrpc:'2.0',id:r.id,result},200,{...cors,'Mcp-Protocol-Version':version});
+    if(r.method==='initialize')return reply({protocolVersion:version,capabilities:{tools:{listChanged:false}},serverInfo:{name:'neuroclass-directory',version:'1.0.0'},instructions:'NeuroClass lets you list classrooms and assessment metadata; teachers with explicitly authorized management scopes can create, edit, publish and grade their own classroom assessments. Obtain explicit approval before consequential actions.'});
     if(r.method==='ping')return reply({});
+    // Some hosts probe optional lists during their initial scan.
+    if(r.method==='resources/list')return reply({resources:[]});
+    if(r.method==='resources/templates/list')return reply({resourceTemplates:[]});
+    if(r.method==='prompts/list')return reply({prompts:[]});
     if(r.method==='tools/list'){
       const role=await mcpPhase('role',MCP_BUDGETS.authMs,()=>roleOfUser(grant.user));
       if(!role)return reply({tools:[]});
       return reply({tools:directoryTools(grant.scopes,role).filter(t=>t.securitySchemes.every(s=>s.scopes.every(scope=>grant.scopes.includes(scope)))&&(role==='teacher'||!t.name.startsWith('create_')))});
     }
     if(r.method==='tools/call'){
-      const input=z.object({name:z.string(),arguments:z.unknown().optional()}).strict().parse(r.params);
+      const input=z.object({name:z.string(),arguments:z.unknown().optional(),_meta:z.record(z.unknown()).optional()}).strict().parse(r.params);
       try{const result=await mcpPhase('tool',MCP_BUDGETS.toolMs,()=>callDirectoryTool(grant,input.name,input.arguments??{}));return reply({content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result,isError:false})}catch(e){return reply({content:[{type:'text',text:e instanceof McpDeadlineError?'NeuroClass timed out. Check current state before retrying a write.':e instanceof ApiError?e.message:'Unable to complete tool request.'}],isError:true})}
     }
     return jsonResponse({jsonrpc:'2.0',id:r.id,error:{code:-32601,message:'Method not found.'}},200,cors);

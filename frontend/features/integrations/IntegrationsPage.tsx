@@ -93,14 +93,16 @@ export const IntegrationsPage: React.FC = () => {
 
   return (
     <PageBody className="max-w-5xl">
-      <PageHeader title="Integrations" description="Connect NeuroClass to Claude, ChatGPT, Cursor and other AI tools. They can create classrooms, publish tests, grade attempts and more — using your account." />
+      <PageHeader title="Integrations" description="Connect a remote AI agent and control its access to your NeuroClass account." />
 
       <ClaudeOAuthSetup />
+      <details className="mt-6">
+        <summary className="cursor-pointer text-body font-medium">Advanced: clients that require a personal token</summary>
 
       <Card as="section" className="mt-6" aria-labelledby="mcp-overview">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 id="mcp-overview" className="text-card text-ink">Advanced: personal token endpoint</h2>
+            <h2 id="mcp-overview" className="text-card text-ink">Personal token endpoint</h2>
             <p className="mt-1 text-support text-ink-2">This legacy endpoint is for clients that explicitly support private Bearer authorization headers. For ChatGPT and Claude, use the OAuth connection above instead. Tokens are credentials; never put them in chat. <a className="text-primary hover:underline" href="/help/mcp-integration" onClick={(e) => { e.preventDefault(); window.open('/help/mcp-integration', '_blank', 'noopener'); }}>See the setup guide</a>.</p>
           </div>
           <Badge tone="primary">Role: {userRole ?? 'none'}</Badge>
@@ -174,6 +176,7 @@ export const IntegrationsPage: React.FC = () => {
         </div>
       </Card>
 
+      </details>
       <Card as="section" className="mt-4">
         <CardHeader title="What your AI can do" subtitle="OAuth scopes and account roles limit the tools exposed. Legacy token tools differ." />
         <div className="mt-3 grid gap-5 sm:grid-cols-2 text-body text-ink-2">

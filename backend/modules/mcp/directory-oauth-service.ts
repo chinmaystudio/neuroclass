@@ -1,7 +1,4 @@
-/**
- * Directory OAuth service. Separate from the broad personal token endpoint.
- * No production HTTP routes mount this service until the consent flow is qualified.
- */
+/** Directory OAuth grants use PKCE and are separate from personal access tokens. */
 import type { User } from '@supabase/supabase-js';
 import { db, badRequest, forbidden, ApiError, rateLimit, type AuthedUser } from '../core/http';
 import { roleOfUser } from './tools';
@@ -65,18 +62,18 @@ export async function refreshDirectoryAccess(input:{client_id:string;refresh_tok
   return response(pair,data);
 }
 
-export async function resolveDirectoryGrant(token:string,resource:string):Promise<DirectoryGrant|null> {
+export async function resolveDirectoryGrant(token:string,resource:string):Promise<(DirectoryGrant & {clientId:string})|null> {
   const hash=hashDirectorySecret(token,'nc_access_');
   if(!hash) return null;
-  const {data:r,error}=await db().from('nc_mcp_oauth_grants').select('user_id,scopes,revoked_at,expires_at,access_expires_at,resource,code_consumed_at')
+  const {data:r,error}=await db().from('nc_mcp_oauth_grants').select('client_id,user_id,scopes,revoked_at,expires_at,access_expires_at,resource,code_consumed_at')
     .eq('access_hash',hash).eq('resource',resource).maybeSingle();
   if(error) throw new ApiError(503,'Connector authentication is temporarily unavailable.','unavailable');
-  if(!r||r.revoked_at||!r.code_consumed_at||r.resource!==resource||!(Date.parse(r.expires_at)>Date.now())||!(Date.parse(r.access_expires_at)>Date.now())||!Array.isArray(r.scopes)||!r.scopes.length||!r.scopes.every(validScope))return null;
+  if(!r||typeof r.client_id!=='string'||!r.client_id||r.revoked_at||!r.code_consumed_at||r.resource!==resource||!(Date.parse(r.expires_at)>Date.now())||!(Date.parse(r.access_expires_at)>Date.now())||!Array.isArray(r.scopes)||!r.scopes.length||!r.scopes.every(validScope))return null;
   const {data:profile,error:profileError}=await db().from('users').select('uid,email,role').eq('uid',r.user_id).maybeSingle();
   if(profileError) throw new ApiError(503,'Connector authentication is temporarily unavailable.','unavailable');
   if(!profile||profile.uid!==r.user_id||!['teacher','student'].includes(profile.role))return null;
   const user:AuthedUser={id:profile.uid,email:profile.email??null,user:{id:profile.uid,email:profile.email,aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{role:profile.role},created_at:''} as User};
-  return {user,scopes:r.scopes.filter((scope: DirectoryScope)=>profile.role==='teacher'||(scope!=='drafts:write'&&!scope.startsWith('teacher:')))};
+  return {user,clientId:r.client_id,scopes:r.scopes.filter((scope: DirectoryScope)=>profile.role==='teacher'||(scope!=='drafts:write'&&!scope.startsWith('teacher:')))};
 }
 export async function revokeDirectoryGrant(user:AuthedUser,id:string) {
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))throw badRequest('Invalid connection.');
