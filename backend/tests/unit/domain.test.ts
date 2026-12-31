@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   availabilityOf, buildAttemptOrder, computeExpiry, gradeCoding, gradeObjective, integrityScore, isExpired, normalizeLegacyQuestion,
-  questionInputSchema, readConfig, seededShuffle, summarizeAttempt, toEditableQuestion, toStoredQuestion, toStudentQuestion, validatePublication, validateResponse,
+  questionInputSchema, readConfig, seededShuffle, summarizeAttempt, toEditableQuestion, toStoredQuestion, toStudentQuestion, validatePublication, validateResponse, validateTestSchedule,
   type QuestionRow,
 } from '../../modules/assessments/domain';
 
@@ -157,5 +157,17 @@ describe('legacy question normalisation', () => {
   });
   it('ignores empty entries', () => {
     expect(normalizeLegacyQuestion({})).toBeNull();
+  });
+});
+
+describe('draft schedule validation', () => {
+  const start='2026-12-31T16:30:00+05:30';
+  it('rejects a closing time before the opening time', () => expect(validateTestSchedule(start,'2026-12-31T10:59:00Z')).toMatch(/after/));
+  it('rejects equal instants across time zones', () => expect(validateTestSchedule(start,'2026-12-31T11:00:00Z')).toMatch(/after/));
+  it('allows a later close and optional or explicitly cleared dates', () => {
+    expect(validateTestSchedule(start,'2026-12-31T11:01:00Z')).toBeNull();
+    expect(validateTestSchedule(null,'2026-12-31T10:00:00Z')).toBeNull();
+    expect(validateTestSchedule(start,null)).toBeNull();
+    expect(validateTestSchedule()).toBeNull();
   });
 });

@@ -34,7 +34,7 @@ Role-filtered automatically. `tools/list` returns only the tools the caller's ac
 
 - Tokens inherit their owner's role. A teacher token calling student tools is refused; a student token calling teacher tools is refused.
 - Every tool call runs through the same service-layer checks and RLS policies as the website: cross-classroom access, release gating, grade caps and rate limits all still apply.
-- Tokens are not JWTs; they carry no claims. Validation happens against `public.api_tokens` on each call (with a 1-minute per-process cache so revocation takes effect within a minute).
+- Tokens are not JWTs; they carry no claims. Validation happens against `public.api_tokens` on each call (revocation is checked on every request).
 - The MCP endpoint is CORS-open because the Bearer token is required — a browser cannot invoke it from an unrelated site without one.
 
 ## Database
@@ -43,10 +43,10 @@ Migration `supabase/migrations/20261105000700_api_tokens.sql` adds:
 - `public.api_tokens` — stores the hash, a display prefix, the owner, a created-at and optional expiry/revoked timestamps.
 - RLS: the owner can select their own rows (excluding the hash) and delete them; writes happen only through the server using the service role.
 
-## Clients tested
+## Client compatibility
 
-- **Claude Desktop** — `claude_desktop_config.json` with an `mcpServers.neuroclass` entry.
-- **ChatGPT** (Team / Enterprise / Plus with Developer Mode) — custom MCP connector.
+- **Claude remote custom connector** — use the Claude Connectors UI with a private Authorization: Bearer header. Do not add a URL-only entry to the desktop local-server JSON. See [Claude setup help](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
+- **ChatGPT** — public directory authentication requires OAuth, which is not implemented on this personal-token endpoint. Never choose no authentication. See [OpenAI submission requirements](https://developers.openai.com/plugins/deploy/submission).
 - **Cursor** — MCP configuration under Settings → MCP.
 - Any other client that speaks Streamable HTTP MCP with Bearer auth. The Integrations page includes a `curl` example for ad-hoc testing.
 

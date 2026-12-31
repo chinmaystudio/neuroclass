@@ -48,11 +48,20 @@ export const TestEditor: React.FC<Props> = ({ classroomId, testId: initialId, on
   const problems = useMemo(() => questions.map(questionProblems), [questions]);
   const invalidCount = problems.filter((p) => p.length).length;
 
-  const metaPayload = () => ({
+  const validateSchedule = () => {
+    if (meta.scheduledStart && meta.scheduledEnd && Date.parse(meta.scheduledStart) >= Date.parse(meta.scheduledEnd)) {
+      throw new Error('Closes at must be later than Opens at. Change the date/time or leave it empty.');
+    }
+  };
+
+  const metaPayload = () => {
+    validateSchedule();
+    return ({
     title: meta.title.trim(), subject: meta.subject.trim() || null, description: meta.description.trim() || null, instructions: meta.instructions.trim() || null,
     durationMinutes: Number(meta.durationMinutes), passingMarks: meta.passingMarks === null || Number.isNaN(meta.passingMarks) ? null : Number(meta.passingMarks), examMode: meta.examMode,
     scheduledStart: fromLocalInput(meta.scheduledStart), scheduledEnd: fromLocalInput(meta.scheduledEnd), config: meta.config, security: meta.security,
-  });
+    });
+  };
 
   const run = async (label: string, fn: () => Promise<void>) => {
     setSaving(label); setError(null); setNotice(null);
@@ -86,6 +95,7 @@ export const TestEditor: React.FC<Props> = ({ classroomId, testId: initialId, on
 
   const publish = () => run('publish', async () => {
     if (!testId) return;
+    validateSchedule();
     if (dirtyQuestions) throw new Error('Save your question changes before publishing.');
     await api.patch(`tests/${testId}`, locked ? { title: meta.title, instructions: meta.instructions || null, security: meta.security, scheduledStart: fromLocalInput(meta.scheduledStart), scheduledEnd: fromLocalInput(meta.scheduledEnd) } : metaPayload());
     const published = await api.post<{ notifications?: { sent: number; failed: number; skipped: boolean } }>(`tests/${testId}/publish`, { scheduledStart: fromLocalInput(meta.scheduledStart), scheduledEnd: fromLocalInput(meta.scheduledEnd) });
@@ -146,7 +156,7 @@ export const TestEditor: React.FC<Props> = ({ classroomId, testId: initialId, on
           </div>
           <div className="grid gap-4 md:grid-cols-2">
             <Field label="Opens at" hint="Leave empty to open as soon as you publish"><input type="datetime-local" value={meta.scheduledStart} onChange={(e) => setMeta({ ...meta, scheduledStart: e.target.value })} className={inputClass} /></Field>
-            <Field label="Closes at" hint="Attempts end at this time even if their duration is longer"><input type="datetime-local" value={meta.scheduledEnd} onChange={(e) => setMeta({ ...meta, scheduledEnd: e.target.value })} className={inputClass} /></Field>
+            <Field label="Closes at" hint="Attempts end at this time even if their duration is longer"><input type="datetime-local" min={meta.scheduledStart || undefined} value={meta.scheduledEnd} onChange={(e) => setMeta({ ...meta, scheduledEnd: e.target.value })} className={inputClass} /></Field>
           </div>
           <div className="grid gap-3 md:grid-cols-2">
             <Field label="Attempts allowed"><input type="number" min={1} max={10} disabled={locked} value={meta.config.attemptLimit} onChange={(e) => setCfg({ attemptLimit: Number(e.target.value) })} className={inputClass} /></Field>
@@ -238,11 +248,12 @@ export const TestEditor: React.FC<Props> = ({ classroomId, testId: initialId, on
             <Check ok={detail.questions.length > 0} label="At least one question" />
             <Check ok={!dirtyQuestions} label="All question changes saved" />
             <Check ok={!detail.questions.some((q) => q.type === 'coding' && !q.testCases.length)} label="Coding questions have test cases" />
+            <Check ok={!meta.scheduledStart || !meta.scheduledEnd || Date.parse(meta.scheduledEnd) > Date.parse(meta.scheduledStart)} label="Close time is after open time" />
             <Check ok={!meta.scheduledEnd || new Date(meta.scheduledEnd) > new Date()} label="Close time is in the future" />
           </ul>
           <div className="grid gap-4 md:grid-cols-2">
             <Field label="Opens at"><input type="datetime-local" value={meta.scheduledStart} onChange={(e) => setMeta({ ...meta, scheduledStart: e.target.value })} className={inputClass} /></Field>
-            <Field label="Closes at"><input type="datetime-local" value={meta.scheduledEnd} onChange={(e) => setMeta({ ...meta, scheduledEnd: e.target.value })} className={inputClass} /></Field>
+            <Field label="Closes at"><input type="datetime-local" min={meta.scheduledStart || undefined} value={meta.scheduledEnd} onChange={(e) => setMeta({ ...meta, scheduledEnd: e.target.value })} className={inputClass} /></Field>
           </div>
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="secondary" onClick={() => onClose(changed)}>Keep as draft</Button>

@@ -270,7 +270,7 @@ export const GUIDES: Guide[] = [
       },
       {
         heading: 'Add it to your AI client',
-        paragraphs: ['The Integrations page provides setup snippets for Claude Desktop, ChatGPT and Cursor. Check whether your client supports the required Streamable HTTP transport and Bearer-token authentication; custom connector availability can depend on the client plan. Replace the placeholder locally with your token. Never publish the token.'],
+        paragraphs: ['The Integrations page explains how to use the Claude remote custom connector or other clients that support Streamable HTTP and a private Bearer authorization header. A public ChatGPT connector requires OAuth, which is not yet available on this personal-token endpoint. Enter your token only in the trusted client credentials field; never paste it into an AI chat.'],
       },
       {
         heading: 'Tools available',
@@ -283,7 +283,7 @@ export const GUIDES: Guide[] = [
       {
         heading: 'Safety and best practice',
         bullets: [
-          'Treat the token like a password. Don’t paste it into a public chat or commit it to source control.',
+          'Treat the token like a password. Don’t paste it into any AI chat or commit it to source control.',
           'Use one token per client so you can revoke a lost device without affecting the others.',
           'Review any agent-made changes in your normal NeuroClass screens. Confirm publishing, grading and other consequential actions before asking a client to run them.',
         ],
