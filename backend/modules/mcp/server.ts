@@ -88,7 +88,7 @@ export async function handleMcp(request: Request): Promise<Response> {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(origin) });
   if (request.method === 'GET') {
     // Browsers hit the URL to check it exists: a tiny JSON pointer is friendlier than 404.
-    return new Response(JSON.stringify({ server: SERVER_INFO, protocolVersion: PROTOCOL_VERSION, transport: 'streamable-http', documentation: 'https://neuroclass.pages.dev/help/mcp' }), { status: 200, headers: base });
+    return new Response(JSON.stringify({ server: SERVER_INFO, protocolVersion: PROTOCOL_VERSION, transport: 'streamable-http', documentation: 'https://neuroclass.pages.dev/help/mcp-integration' }), { status: 200, headers: base });
   }
   if (request.method !== 'POST') return new Response(JSON.stringify({ error: 'Method not allowed' }), { status: 405, headers: { ...base, allow: 'POST, OPTIONS' } });
 

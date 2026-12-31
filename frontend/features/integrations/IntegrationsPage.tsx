@@ -108,7 +108,7 @@ export const IntegrationsPage: React.FC = () => {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 id="mcp-overview" className="text-card text-ink">NeuroClass MCP server</h2>
-            <p className="mt-1 text-support text-ink-2">The Model Context Protocol (MCP) is how AI clients call tools. The NeuroClass MCP server lets any MCP-capable client do what you can do in the app — nothing more. Teacher tokens act as a teacher, student tokens act as a student. <a className="text-primary hover:underline" href="/help" onClick={(e) => { e.preventDefault(); window.open('/help', '_blank', 'noopener'); }}>See the setup guide</a>.</p>
+            <p className="mt-1 text-support text-ink-2">The Model Context Protocol (MCP) is how AI clients call tools. The NeuroClass MCP server lets any MCP-capable client do what you can do in the app — nothing more. Teacher tokens act as a teacher, student tokens act as a student. <a className="text-primary hover:underline" href="/help/mcp-integration" onClick={(e) => { e.preventDefault(); window.open('/help/mcp-integration', '_blank', 'noopener'); }}>See the setup guide</a>.</p>
           </div>
           <Badge tone="primary">Role: {userRole ?? 'none'}</Badge>
         </div>
@@ -226,7 +226,7 @@ export const IntegrationsPage: React.FC = () => {
           </div>
         </div>
         <CardFooter>
-          <a href="/help" className="text-primary hover:underline inline-flex items-center gap-1" target="_blank" rel="noopener">Setup guide and tool list <ExternalLink size={14} /></a>
+          <a href="/help/mcp-integration" className="text-primary hover:underline inline-flex items-center gap-1" target="_blank" rel="noopener">Setup guide and tool list <ExternalLink size={14} /></a>
         </CardFooter>
       </Card>
 

@@ -257,7 +257,7 @@ export const GUIDES: Guide[] = [
         bullets: [
           'The token inherits your role. A teacher token acts as a teacher; a student token acts as a student.',
           'The MCP tools remain limited by the signed-in account role and classroom permissions. Only the documented tool actions are available.',
-          'You can revoke a token from Integrations. Allow a short period for a cached authorization to expire.',
+          'You can revoke a token from Integrations. Revocation is checked on every new MCP request.',
         ],
       },
       {
