@@ -54,7 +54,7 @@ export function resourceMetadata(request?:Request){
 export function connectionManifest(request?:Request){
   const c=config();if(!c)return disabled();
   const clients=eligibleClients().map(client=>({name:client.label,client_id:client.id,redirect_uri:client.redirectUri,token_endpoint_auth_method:'none',scopes:client.scopes}));
-  const setup='Connect NeuroClass to this AI client using its supported remote MCP connector management tools, only with my permission. Read '+c.issuer+'/.well-known/neuroclass-mcp.json and follow the published OAuth discovery metadata. For teacher accounts explicitly request teacher:manage to create and manage assessments and teacher:records only if you want to review and grade student work, when these scopes appear in the manifest. Students must request read-only access. Use the exact Streamable HTTP URL '+c.resource+'. Select OAuth authorization code with PKCE S256, the registered client ID for your client and no client secret. Open the first-party NeuroClass consent flow and wait for me to sign in and approve. Never ask for or paste a password, personal access token or OAuth token into chat. If the client supports automatic connector creation, configure it; otherwise show the exact supported one-time connector setup and let me confirm. After consent, verify tools/list and list_classrooms without modifying anything. Ask the teacher for explicit approval before publishing, changing status, replacing questions or grading. If your client is not registered or cannot configure a connector safely, stop and explain the required configuration. Do not reuse another client’s callback.';
+  const setup='Use my connected NeuroClass MCP only and list my classrooms. If not connected and native connector setup is available, add the Streamable HTTP URL '+c.resource+' using OAuth authorization code with PKCE S256 and the registered client ID for this app; no secret. The user must approve the first-party consent. If native setup is unavailable, stop and explain the one-time connector-settings step. Never ask for passwords or tokens, browse GitHub, open my PC, use a terminal, or repeatedly retry. Teacher scopes require explicit approval.';
   return jsonResponse({name:'NeuroClass',transport:'streamable-http',url:c.resource,oauth:{authorization_server:c.issuer,authorization_server_metadata:c.issuer+'/.well-known/oauth-authorization-server',resource_metadata:c.metadata,authorization_endpoint:c.authorization,token_endpoint:c.token,grant_type:'authorization_code',pkce_method:'S256',client_registration:'provided',registered_clients:clients,user_consent_required:true},setup_prompt:setup,drafts_enabled:process.env.NEUROCLASS_DIRECTORY_DRAFTS_ENABLED==='true',teacher_management_enabled:process.env.NEUROCLASS_DIRECTORY_TEACHER_ENABLED==='true'},200,request?.headers.get('origin')===c.frontend?{'Access-Control-Allow-Origin':c.frontend,Vary:'Origin'}:{});
 }
 export function beginAuthorization(request:Request){
@@ -78,13 +78,15 @@ async function consentBounded(request:Request){
   try{
     if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))throw new ApiError(415,'Expected JSON.','invalid_request');
     const user=await mcpPhase('authentication',MCP_BUDGETS.authMs,()=>authenticate(request));
-    const {approved,query}=z.object({approved:z.boolean(),query:z.record(z.string())}).strict().parse(await readBoundedJson(request,12_000));
+    const {approved,query,approvedScopes}=z.object({approved:z.boolean(),query:z.record(z.string()),approvedScopes:z.array(z.enum(DIRECTORY_SCOPES)).min(1).max(DIRECTORY_SCOPES.length).optional()}).strict().parse(await readBoundedJson(request,12_000));
     const a=validatedQuery(query,c.resource);
     if(!approved){
       const url=new URL(a.redirectUri);url.searchParams.set('error','access_denied');url.searchParams.set('state',a.state);url.searchParams.set('iss',c.issuer);
       return jsonResponse({redirect:url.href},200,cors);
     }
-    return jsonResponse({redirect:await mcpPhase('consent',MCP_BUDGETS.toolMs,()=>issueDirectoryCode(user,canonicalQuery(a),c.resource,eligibleClients(),c.issuer))},200,cors);
+    if(approvedScopes&&(new Set(approvedScopes).size!==approvedScopes.length||approvedScopes.some(scope=>!a.scopes.includes(scope))))throw new ApiError(400,'Approved permissions must be a subset of the requested scopes.','invalid_scope');
+    const chosen=approvedScopes?{...a,scopes:approvedScopes}:a;
+    return jsonResponse({redirect:await mcpPhase('consent',MCP_BUDGETS.toolMs,()=>issueDirectoryCode(user,canonicalQuery(chosen),c.resource,eligibleClients(),c.issuer))},200,cors);
   }catch(e){const res=error(e);for(const [k,v] of Object.entries(cors))if(v)res.headers.set(k,v);return res}
 }
 async function boundedForm(request:Request){

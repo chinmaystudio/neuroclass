@@ -68,6 +68,11 @@ describe('disabled by default and Claude OAuth HTTP endpoints',()=>{
    expect(issueDirectoryCode).not.toHaveBeenCalled();
    const accepted=await consent(mk(frontend,true));expect(accepted.status).toBe(200);expect(issueDirectoryCode).toHaveBeenCalledTimes(1);
  });
+ it('accepts a narrower approved scope set but rejects extra or duplicate scopes',async()=>{
+ const q={...query,scope:'classrooms:read assessments:read teacher:manage teacher:records'};vi.stubEnv('NEUROCLASS_DIRECTORY_TEACHER_ENABLED','true');const mk=(approvedScopes:string[])=>new Request(issuer+'/api/mcp/oauth/consent',{method:'POST',headers:{origin:frontend,'content-type':'application/json',authorization:'Bearer fixture'},body:JSON.stringify({approved:true,query:q,approvedScopes})});
+ expect((await consent(mk(['classrooms:read']))).status).toBe(200);expect(issueDirectoryCode).toHaveBeenCalledWith(grant.user,expect.objectContaining({scope:'classrooms:read'}),resource,expect.any(Array),issuer);
+ issueDirectoryCode.mockClear();expect((await consent(mk(['drafts:write']))).status).toBe(400);expect((await consent(mk(['classrooms:read','classrooms:read']))).status).toBe(400);expect(issueDirectoryCode).not.toHaveBeenCalled();
+ });
  it('rejects client secrets, duplicate request keys and unsupported grants',async()=>{
    const form='grant_type=authorization_code&client_id=neuroclass-claude&redirect_uri='+encodeURIComponent(query.redirect_uri)+'&code=fixture&code_verifier='+('a'.repeat(43));
    const mk=(body:string)=>new Request(issuer+'/api/mcp/oauth/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body});

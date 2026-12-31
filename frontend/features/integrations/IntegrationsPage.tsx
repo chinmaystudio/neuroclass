@@ -12,9 +12,8 @@ type Token = { id: string; name: string; prefix: string; lastUsedAt: string | nu
 
 const MCP_ENDPOINT = (getBackendBaseUrl() || 'https://neuroclass-swart.vercel.app') + '/api/mcp';
 const TOKEN_PLACEHOLDER = 'nc_live_YOUR_TOKEN';
-const CHATGPT_CONFIG = () => 'Endpoint: ' + MCP_ENDPOINT + '\nAuthentication: OAuth is required for a public ChatGPT connector. The personal-token endpoint does not support OAuth yet.';
 const CURSOR_CONFIG = () => JSON.stringify({ mcpServers: { neuroclass: { url: MCP_ENDPOINT, headers: { Authorization: 'Bearer ' + TOKEN_PLACEHOLDER } } } }, null, 2);
-const SETUP_PROMPT = (client: 'claude-desktop' | 'chatgpt' | 'cursor' | 'generic') => 'Help me connect NeuroClass to ' + client + '. Endpoint: ' + MCP_ENDPOINT + '. The server requires a personal Bearer token. Never ask me to paste it into chat; I will enter it directly in the trusted client credentials field. If the client does not support a fixed Authorization header, OAuth support is required. Verify the connection with tools/list and whoami.';
+const SETUP_PROMPT = (client: 'cursor' | 'generic', reference?: string) => 'Use my already configured NeuroClass MCP connection in '+client+' only. Endpoint: '+MCP_ENDPOINT+'. '+(reference?'Connection reference: '+reference+' (not a credential). ':'')+'The token must be entered only in the secure client configuration. Call whoami. If it is not connected, stop and explain the one-time connector setup. Never ask for or paste credentials in chat, open GitHub, access my PC, or use a terminal.';
 
 const CodeBlock: React.FC<{ code: string; language?: string; label?: string }> = ({ code, language = 'json', label }) => {
   const toast = useToast();
@@ -36,11 +35,11 @@ const PromptBlock: React.FC<{ prompt: string }> = ({ prompt }) => {
   return (
     <div className="rounded-control border border-dashed border-primary/50 bg-primary/5 p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <p className="text-support font-medium text-ink">One-paste setup prompt</p>
+        <p className="text-support font-medium text-ink">MCP-only chat prompt</p>
         <Button size="sm" variant="primary" iconLeft={<Copy size={14} />} onClick={() => void copy()}>Copy prompt</Button>
       </div>
       <p className="mb-2 text-support text-ink-2">
-        Copy these non-secret setup instructions. Enter your personal token only in the connector's secure credentials field, never in an AI chat.
+        Use only after configuring the client’s private header. This prompt contains no secret credential.
       </p>
       <pre className="max-h-48 overflow-auto rounded border border-line bg-surface-2 p-2 text-support leading-5 text-ink-2 whitespace-pre-wrap break-words">{prompt}</pre>
     </div>
@@ -56,8 +55,8 @@ export const IntegrationsPage: React.FC = () => {
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [creating, setCreating] = React.useState(false);
   const [newName, setNewName] = React.useState('');
-  const [issued, setIssued] = React.useState<{ token: string; name: string } | null>(null);
-  const [tab, setTab] = React.useState('claude-desktop');
+  const [issued, setIssued] = React.useState<{ token: string; name: string; id: string } | null>(null);
+  const [tab, setTab] = React.useState('cursor');
 
   const load = React.useCallback(async () => {
     setLoadError(null);
@@ -72,7 +71,7 @@ export const IntegrationsPage: React.FC = () => {
     if (!newName.trim()) return;
     try {
       const data = await api.post<Token & { token: string }>('me/tokens', { name: newName.trim() });
-      setIssued({ token: data.token, name: data.name });
+      setIssued({ token: data.token, name: data.name, id: data.id });
       setCreating(false); setNewName('');
       await load();
     } catch (e) { toast.error((e as Error).message); }
@@ -88,8 +87,6 @@ export const IntegrationsPage: React.FC = () => {
 
   const tokenValue = TOKEN_PLACEHOLDER;
   const tabs = [
-    { id: 'claude-desktop', label: 'Claude Desktop' },
-    { id: 'chatgpt', label: 'ChatGPT' },
     { id: 'cursor', label: 'Cursor' },
     { id: 'other', label: 'Anything else' },
   ];
@@ -98,11 +95,13 @@ export const IntegrationsPage: React.FC = () => {
     <PageBody className="max-w-5xl">
       <PageHeader title="Integrations" description="Connect NeuroClass to Claude, ChatGPT, Cursor and other AI tools. They can create classrooms, publish tests, grade attempts and more — using your account." />
 
+      <ClaudeOAuthSetup />
+
       <Card as="section" className="mt-6" aria-labelledby="mcp-overview">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 id="mcp-overview" className="text-card text-ink">NeuroClass MCP server</h2>
-            <p className="mt-1 text-support text-ink-2">The Model Context Protocol (MCP) is how AI clients call tools. The NeuroClass MCP server lets any MCP-capable client do what you can do in the app — nothing more. Teacher tokens act as a teacher, student tokens act as a student. <a className="text-primary hover:underline" href="/help/mcp-integration" onClick={(e) => { e.preventDefault(); window.open('/help/mcp-integration', '_blank', 'noopener'); }}>See the setup guide</a>.</p>
+            <h2 id="mcp-overview" className="text-card text-ink">Advanced: personal token endpoint</h2>
+            <p className="mt-1 text-support text-ink-2">This legacy endpoint is for clients that explicitly support private Bearer authorization headers. For ChatGPT and Claude, use the OAuth connection above instead. Tokens are credentials; never put them in chat. <a className="text-primary hover:underline" href="/help/mcp-integration" onClick={(e) => { e.preventDefault(); window.open('/help/mcp-integration', '_blank', 'noopener'); }}>See the setup guide</a>.</p>
           </div>
           <Badge tone="primary">Role: {userRole ?? 'none'}</Badge>
         </div>
@@ -116,11 +115,9 @@ export const IntegrationsPage: React.FC = () => {
         </dl>
       </Card>
 
-      <ClaudeOAuthSetup />
-
       <Card as="section" padding="none" className="mt-4" aria-labelledby="tokens">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-2 px-5 py-4">
-          <div><h2 id="tokens" className="text-card text-ink">Access tokens</h2><p className="text-support text-ink-2">Each token acts as your account. Give one token per client, so you can revoke it if a device is lost.</p></div>
+          <div><h2 id="tokens" className="text-card text-ink">Access tokens</h2><p className="text-support text-ink-2">Optional for legacy clients only. No token is needed for OAuth. Give one token per compatible client and revoke unused tokens.</p></div>
           <Button iconLeft={<Plus size={16} />} onClick={() => setCreating(true)}>Create token</Button>
         </div>
         {loadError ? <div className="p-4"><ErrorState message={loadError} onRetry={() => void load()} /></div>
@@ -143,32 +140,10 @@ export const IntegrationsPage: React.FC = () => {
       </Card>
 
       <Card as="section" padding="none" className="mt-4" aria-labelledby="setup">
-        <div className="border-b border-line-2 px-5 py-4"><h2 id="setup" className="text-card text-ink">Set up your AI client</h2><p className="text-support text-ink-2">Paste one of the snippets below. Replace <code className="font-mono">nc_live_YOUR_TOKEN</code> with a token you created above.</p></div>
+        <div className="border-b border-line-2 px-5 py-4"><h2 id="setup" className="text-card text-ink">Legacy clients only</h2><p className="text-support text-ink-2">In a trusted private credentials field, replace <code className="font-mono">nc_live_YOUR_TOKEN</code> with a token you created above. Do not paste a real token in chat.</p></div>
         <div className="p-5">
           <Tabs items={tabs} value={tab} onChange={setTab} label="Client" idPrefix="mcp-client" />
           <TabPanel tabId={tab} idPrefix="mcp-client" className="pt-4">
-            {tab === 'claude-desktop' && (
-              <div className="flex flex-col gap-3">
-                <PromptBlock prompt={SETUP_PROMPT('claude-desktop')} />
-                <p className="text-support text-ink-3">Or set it up by hand:</p>
-                <ol className="list-decimal space-y-1 pl-6 text-body text-ink-2">
-                  <li>In Claude, open Explore / Plugins or Customize, then Connectors, Add, Custom.</li>
-                  <li>Use the MCP endpoint above. Choose No sign-in only when you also add a private request header named Authorization.</li>
-                  <li>Enter Bearer followed by a space and your personal token in the header value. Save, then verify tools/list and whoami.</li>
-                  <li>If you see HTTP 401, check the header, token expiry and revocation. Recreate the custom connector if its sign-in choice is wrong. URL-only desktop JSON is not supported.</li>
-                </ol>
-                <CodeBlock code={`URL: ${MCP_ENDPOINT}\nHeader: Authorization\nValue: Bearer ${TOKEN_PLACEHOLDER}`} language="text" label="Remote custom connector" />
-                <p className="text-support text-ink-3">If a token was pasted into chat, revoke it and create a new one. <a className="text-primary hover:underline" href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp" target="_blank" rel="noopener noreferrer">Claude setup help</a>.</p>
-              </div>
-            )}
-            {tab === 'chatgpt' && (
-              <div className="flex flex-col gap-3">
-                <PromptBlock prompt={SETUP_PROMPT('chatgpt')} />
-                <p className="text-support text-ink-3">Or set it up by hand:</p>
-                <CodeBlock code={CHATGPT_CONFIG()} language="text" label="Current connector compatibility" />
-                <InfoCard tone="info" title="Public ChatGPT connector not yet available">Do not choose No authentication for this protected endpoint. Public listing requires OAuth; use a client that supports a private Bearer header in the meantime.</InfoCard>
-              </div>
-            )}
             {tab === 'cursor' && (
               <div className="flex flex-col gap-3">
                 <PromptBlock prompt={SETUP_PROMPT('cursor')} />
@@ -200,13 +175,13 @@ export const IntegrationsPage: React.FC = () => {
       </Card>
 
       <Card as="section" className="mt-4">
-        <CardHeader title="What your AI can do" subtitle="Tokens inherit your role; the client sees only tools that your account can use." />
+        <CardHeader title="What your AI can do" subtitle="OAuth scopes and account roles limit the tools exposed. Legacy token tools differ." />
         <div className="mt-3 grid gap-5 sm:grid-cols-2 text-body text-ink-2">
           <div>
             <p className="font-medium text-ink">If you’re a teacher</p>
             <ul className="mt-1 list-disc space-y-1 pl-5">
               <li>list and create classrooms, read their roster and class code;</li>
-              <li>create, fill and publish tests (standard or coding) in one call;</li>
+              <li>create, fill and publish standard or coding tests with teacher approval;</li>
               <li>read test results, grade attempts and release results;</li>
               <li>create and publish assignments, review submissions and grade them.</li>
             </ul>
@@ -241,14 +216,15 @@ export const IntegrationsPage: React.FC = () => {
         open={Boolean(issued)}
         onClose={() => setIssued(null)}
         size="md"
-        title="Copy your token now"
+        title="Copy your private access token for a compatible legacy client"
         description={<>This is the only time you’ll see <strong className="font-semibold text-ink">{issued?.name}</strong> in full. If you lose it, revoke it and create a new one.</>}
         footer={<Button onClick={() => setIssued(null)}>I’ve saved it</Button>}
       >
         {issued && <>
-          <CodeBlock code={issued.token} language="text" label="Token" />
+          <CodeBlock code={issued.token} language="text" label="Secret token — private credentials field only" />
+          <CodeBlock code={issued.id} language="text" label="Token ID (reference only; cannot authenticate)" />
           <div className="mt-4">
-            <PromptBlock prompt={SETUP_PROMPT(tab === 'chatgpt' || tab === 'cursor' || tab === 'claude-desktop' ? tab : 'generic')} />
+            <PromptBlock prompt={SETUP_PROMPT(tab === 'cursor' ? 'cursor' : 'generic', issued.id)} />
           </div>
           <p className="mt-3 text-support text-ink-2">The token acts as your NeuroClass account. Treat it like a password: don’t commit it to source control or paste it into any AI chat.</p>
         </>}

@@ -247,13 +247,13 @@ export const GUIDES: Guide[] = [
   {
     slug: 'mcp-integration',
     title: 'Connect AI tools to NeuroClass (MCP)',
-    description: 'Connect a compatible AI client to NeuroClass through the Model Context Protocol using role-scoped tools and a personal access token.',
+    description: 'Connect a compatible hosted AI client to NeuroClass using OAuth and role-scoped MCP tools.',
     audience: 'Everyone',
     minutes: 4,
     sections: [
       {
         heading: 'What this is',
-        paragraphs: ['NeuroClass has a built-in Model Context Protocol (MCP) server. A compatible AI client that supports Streamable HTTP and Bearer authentication can connect using a personal access token. Client compatibility and custom-connector access vary by plan and configuration. A teacher can manage classrooms, tests, assignments and grading; a student can join a class and access their own tests, submissions and released results.'],
+        paragraphs: ['NeuroClass has a remote MCP server. Supported ChatGPT and Claude clients connect with OAuth, and compatible legacy clients may use private Bearer credentials. Client support varies by plan and workspace. Teachers can request classroom and assessment management, plus access to student submissions and grading. Student OAuth accounts remain read-only.'],
         bullets: [
           'The token inherits your role. A teacher token acts as a teacher; a student token acts as a student.',
           'The MCP tools remain limited by the signed-in account role and classroom permissions. Only the documented tool actions are available.',
@@ -261,8 +261,8 @@ export const GUIDES: Guide[] = [
         ],
       },
       {
-        heading: 'Connect from a single AI chat prompt',
-        paragraphs: ['For a registered OAuth-capable AI client, ask it to read https://neuroclass-swart.vercel.app/.well-known/neuroclass-mcp.json and configure NeuroClass using the published Streamable HTTP and OAuth details. Copy the universal setup prompt from your NeuroClass Integrations page when available. You must personally sign in to NeuroClass and approve access; clients that cannot add connectors from chat will show the one-time setup steps. Never share passwords or access tokens in a conversation. The OAuth connection initially exposes classroom and assessment metadata only.'],
+        heading: 'Connect once, then use ordinary chat prompts',
+        paragraphs: ['Open NeuroClass Integrations and choose ChatGPT or Claude. Copy the connection details into the AI app’s native custom connector settings once, then sign in and approve the requested access. If the app supports native setup from chat, try the short setup prompt; otherwise it must be added manually. After authorization, select the connector in chat and use the MCP-only prompt. Do not let an agent search GitHub or your computer for a remote connection. Never paste a token or password into chat.'],
       },
       {
         heading: 'Create a token (legacy compatible clients)',
@@ -274,14 +274,15 @@ export const GUIDES: Guide[] = [
       },
       {
         heading: 'Add it to your AI client',
-        paragraphs: ['The Integrations page explains how to use the Claude remote custom connector or other clients that support Streamable HTTP and a private Bearer authorization header. A public ChatGPT connector requires OAuth, which is not yet available on this personal-token endpoint. Enter your token only in the trusted client credentials field; never paste it into an AI chat.'],
+        paragraphs: ['For ChatGPT and Claude, use the public OAuth MCP endpoint https://neuroclass-swart.vercel.app/api/mcp/directory and the appropriate registered client ID displayed in Integrations. For legacy clients only, use the separate personal-token endpoint and enter the secret in the trusted credentials field. A token ID is a reference, not a credential. A public directory listing is separate from custom connector setup.'],
       },
       {
         heading: 'Tools available',
         bullets: [
-          'Shared: whoami, list_my_classrooms',
-          'Teacher: create_classroom, get_classroom, list_tests, create_test (optionally publishes), replace_test_questions, publish_test, change_test_status, get_test_results, grade_attempt, release_test_results, list_assignments, create_assignment (optionally publishes), change_assignment_status, list_assignment_submissions, grade_submission',
-          'Student: join_classroom, list_my_tests, get_my_result, list_my_assignments, get_my_submission',
+          'OAuth: list_classrooms, list_tests and list_assignments. Teacher permissions unlock classroom and assessment management, submission review and grading after consent.',
+          'Legacy personal-token tools: whoami, list_my_classrooms',
+          'Legacy teacher: create_classroom, get_classroom, list_tests, create_test (optionally publishes), replace_test_questions, publish_test, change_test_status, get_test_results, grade_attempt, release_test_results, list_assignments, create_assignment (optionally publishes), change_assignment_status, list_assignment_submissions, grade_submission',
+          'Legacy student: join_classroom, list_my_tests, get_my_result, list_my_assignments, get_my_submission',
         ],
       },
       {
