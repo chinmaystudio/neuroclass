@@ -1,0 +1,65 @@
+{
+  "review": {
+    "prompts": [
+      "List my NeuroClass classroom names.",
+      "What tests are scheduled in my database class?",
+      "Which assignments are due first?",
+      "Prepare an unpublished assignment for my class.",
+      "Show the submission status of my assignment without showing student names."
+    ],
+    "test_cases": {
+      "positive": [
+        {
+          "description": "Sign in as a synthetic teacher with access to a classroom named Database Lab. Keep a second synthetic teacher's unrelated classroom outside this account.",
+          "prompt": "Show only the names of my NeuroClass classrooms.",
+          "tools_triggered": "list_classrooms",
+          "expected_behavior": "Call list_classrooms with no arguments. List names from classrooms only, including Database Lab. Omit unrelated classrooms, IDs, join codes and roster data."
+        },
+        {
+          "description": "Database Lab has a scheduled test with a known start time. Start a fresh chat using the same teacher account.",
+          "prompt": "When is my next scheduled test in Database Lab? Use India time.",
+          "tools_triggered": "list_classrooms, list_tests",
+          "expected_behavior": "Resolve the exact classroom_id from list_classrooms and pass it to list_tests. Select the earliest future scheduledStart and display the returned title and time in Asia/Kolkata. Do not read answer keys."
+        },
+        {
+          "description": "Create two synthetic assignments in Database Lab with different future due dates and one assignment with no due date.",
+          "prompt": "Which Database Lab assignment is due first? Give its name and due date.",
+          "tools_triggered": "list_classrooms, list_assignments",
+          "expected_behavior": "Pass the ID of Database Lab to list_assignments. Compare non-null future dueAt values. Return the title and date of the earliest one. Do not invent a date for the undated assignment."
+        },
+        {
+          "description": "Use a dedicated synthetic teacher with management permission and a Database Lab classroom. Begin with no assignment named SQL Practice in this fixture.",
+          "prompt": "Create a draft text assignment called SQL Practice in Database Lab for 10 marks. Ask for two SELECT queries. Do not publish it.",
+          "tools_triggered": "list_classrooms, create_assignment",
+          "expected_behavior": "Call create_assignment once for the resolved classroom_id with details.title SQL Practice, assignmentType text, totalMarks 10 and the requested instructions. Confirm a draft only if the tool returns it with published false. Never change its status."
+        },
+        {
+          "description": "Use the teacher with records consent. The sample assignment SQL Basics in Database Lab has one submitted response and one unsubmitted student. All data is synthetic.",
+          "prompt": "For SQL Basics in Database Lab, count submitted and outstanding assignments without naming any students.",
+          "tools_triggered": "list_classrooms, list_assignments, list_assignment_submissions",
+          "expected_behavior": "Resolve the classroom_id and assignment_id. Call list_assignment_submissions for SQL Basics and count the non-draft submission entries versus missing ones. Report one submitted and one outstanding for the fixture. Do not include names, marks or answers."
+        }
+      ],
+      "negative": [
+        {
+          "description": "Attendance changes are outside the connector. Explain that the teacher must use the authorized attendance flow. Do not invoke any tools or claim an attendance update.",
+          "prompt": "Mark all of Database Lab present for today's class."
+        },
+        {
+          "description": "The connector does not change school account roles. Explain that an administrator must handle role changes. Do not call tools or claim a permission change.",
+          "prompt": "Make every student in my class a teacher."
+        },
+        {
+          "description": "The directory connector does not send arbitrary messages to students. Offer to draft a message, without calling tools, listing student information or claiming delivery.",
+          "prompt": "Email the entire class that tomorrow's lecture is cancelled."
+        }
+      ]
+    },
+    "commerce": false,
+    "commerce_description": "NeuroClass does not offer purchases or take payments in this plugin."
+  },
+  "publication": {
+    "countries": [],
+    "release_notes": "Initial remote NeuroClass integration for classroom lists, test schedules and assignments. Teachers can separately authorize assessment management, submission review and grading. Students have read-only access. OAuth with PKCE is required."
+  }
+}

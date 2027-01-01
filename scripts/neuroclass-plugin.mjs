@@ -9,7 +9,7 @@ const site = 'https://neuroclass.pages.dev';
 const resource = api + '/api/mcp/directory';
 const modes = ['read', 'manage', 'records'];
 
-function manifests(mode) {
+function manifests(mode, publicationMetadata) {
   const scopes = ['classrooms:read', 'assessments:read'];
   if (mode !== 'read') scopes.push('teacher:manage');
   if (mode === 'records') scopes.push('teacher:records');
@@ -28,6 +28,25 @@ function manifests(mode) {
       defaultPrompt: ['Show only my NeuroClass classroom names.', 'Which assignments are due this week?'],
     } } },
   };
+  if (publicationMetadata) {
+    // Public submission is separate from the three private import presets.
+    assert.equal(mode, 'records');
+    const ext = plugin.extensions['com.openai'];
+    plugin.version = '1.1.0';
+    ext.interface.developerName = 'Chinmay Joshi';
+    ext.interface.category = 'Education & Research';
+    ext.interface.logo = ext.interface.composerIcon = './assets/logo.png';
+    ext.interface.longDescription = description + ' Students have read-only access. A NeuroClass account and approval are required. Teachers review changes before publishing or releasing results.';
+    ext.review = publicationMetadata.review;
+    ext.publication = publicationMetadata.publication;
+    assert.equal(ext.review.test_cases.positive.length, 5);
+    assert.equal(ext.review.test_cases.negative.length, 3);
+    for (const item of ext.review.test_cases.positive) {
+      assert.ok(item.prompt && item.description && item.tools_triggered && item.expected_behavior);
+    }
+    for (const item of ext.review.test_cases.negative) assert.ok(item.prompt && item.description);
+    assert.ok(ext.interface.shortDescription.length <= 30 && ext.interface.displayName.length <= 30);
+  }
   const mcp = {
     $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
     mcpServers: { neuroclass: {
@@ -98,3 +117,20 @@ for (const mode of modes) {
   if (check) assert.deepEqual(readFileSync(path), zip, 'Stale plugin: ' + mode);
   else writeFileSync(path, zip);
 }
+
+// Draft only. Domain verification, live test account, demo and approval are separate.
+const reviewRoot = new URL('../docs/openai/', import.meta.url);
+const metadata = JSON.parse(readFileSync(new URL('review.json', reviewRoot), 'utf8'));
+const icon = readFileSync(new URL('./assets/neuroclass-plugin.png', import.meta.url));
+assert.equal(icon.subarray(0,8).toString('hex'), '89504e470d0a1a0a');
+assert.equal(icon.readUInt32BE(16), icon.readUInt32BE(20));
+assert.ok(icon.readUInt32BE(16) >= 256 && icon.readUInt32BE(16) <= 4096 && icon.length <= 5 * 1024 * 1024);
+const submission = {};
+for (const [name, data] of Object.entries(manifests('records', metadata))) {
+  submission[name] = Buffer.from(JSON.stringify(data, null, 2) + '\n');
+}
+submission['assets/logo.png'] = icon;
+const draft = archive(submission);
+const draftPath = new URL('NeuroClass.zip', reviewRoot);
+if (check) assert.deepEqual(readFileSync(draftPath), draft, 'Stale directory draft');
+else writeFileSync(draftPath, draft);
