@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit -p tsconfig.frontend.json",
+    "test:connectors": "node scripts/neuroclass-plugin.mjs --check && node --import tsx --test scripts/test-connector-state.ts",
     "test:local-runner": "node scripts/test-local-runner.mjs"
   },
   "dependencies": {

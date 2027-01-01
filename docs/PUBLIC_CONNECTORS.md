@@ -1,60 +1,38 @@
-# Public NeuroClass connector preparation (not deployed)
+# NeuroClass remote plugin
 
-## Listing
-**NeuroClass AI Classroom** — Classroom assessments and drafts. For teachers and students who already use NeuroClass. Connect securely using your own NeuroClass account. Teachers can prepare unpublished tests (including coding questions) and assignments for review. Students can view their available class assessment schedules. No automated grades, exam attempts, attendance, rosters, Face ID, individual results, or publishing through this release.
+The ChatGPT directory submission and the hosted MCP service are separate. No public listing is assumed. Users with an existing installation should enable it in the correct workspace. Otherwise, offer the ZIP import or custom server settings only where the client permits them. An OAuth grant does not prove the selected chat can call a tool.
 
-Website: https://neuroclass.pages.dev/
-Support: https://neuroclass.pages.dev/contact
-Privacy: https://neuroclass.pages.dev/privacy
-Terms: https://neuroclass.pages.dev/terms
-Documentation: https://neuroclass.pages.dev/help/mcp
+## Owner release checklist
 
-## Current status
-The existing personal token endpoint remains unchanged. Directory tools and protocol policy in this branch are local candidates, not a live OAuth server. Do not upload an incomplete manifest or mark the endpoint as unauthenticated. No production data or Supabase settings have been changed.
+1. Verify the deployed frontend is https://neuroclass.pages.dev and the API issuer is https://neuroclass-swart.vercel.app. Check /privacy, /terms, /contact and /help/mcp-integration. Confirm the verified publisher identity and branding in the package. In the backend, confirm NEUROCLASS_DIRECTORY_OAUTH_ENABLED and NEUROCLASS_DIRECTORY_CHATGPT_ENABLED are true, with the exact issuer and frontend origins configured. Management and grading require NEUROCLASS_DIRECTORY_TEACHER_ENABLED and the corresponding reviewed database migrations. Do not change database configuration through the plugin.
+2. Run `npm run test:connectors`, the backend unit suite, and `node scripts/check-remote-mcp.mjs`. The latter stops before sign-in. Rebuild the ZIPs with Node 22 using `node scripts/neuroclass-plugin.mjs` after changing the source, version or logo. The three files under public/plugins are alternative permission presets for one plugin, not three separate public listings. Personal uploads need manual updates.
+3. For the full teacher release, upload `public/plugins/neuroclass-records.zip` at https://platform.openai.com/plugins using the verified publisher. The archive declares OAuth with dynamic registration, no secret and four requested scopes. The server accepts only exact pre-approved redirect URIs and uses S256 PKCE. If the dashboard requests a provided client, use neuroclass-chatgpt with token endpoint authentication none. Confirm the exact callback shown by OpenAI matches the configured stable URL. If it differs, stop and update the exact server and consent allowlists together after verification. Never add wildcard redirects.
+4. For a challenge on the API host, set NEUROCLASS_OPENAI_DOMAIN_CHALLENGE in the backend to the dashboard's exact public proof and redeploy. Verify /.well-known/openai-apps-challenge returns that value as plain text. Leave it unset unless verifying ownership. Never put an API key, password, access token or OAuth secret in that variable.
+5. Complete the dashboard connection and tool scan. Test with isolated synthetic teacher and student accounts. Supply reviewer access through the dashboard only. Record a walkthrough, add test results and release notes, review policy attestations and submit for review. Do not use real student data.
+6. After approval and publication, set VITE_NEUROCLASS_CHATGPT_LISTING to the actual HTTPS ChatGPT plugin listing URL and rebuild the frontend. Without it, Integrations offers private setup without advertising an unpublished listing. Verify in a second workspace by enabling the plugin, approving consent and running list_classrooms. Test disconnect as well.
 
-## Security and rollout gate
-- Separate directory endpoint and separate scoped credentials; keep legacy /api/mcp unchanged.
-- Use a reviewed OAuth 2.1 server with registered exact HTTPS callbacks, S256 PKCE, state, consent, resource-bound opaque token issuance, atomic one-time code exchange, expiry, refresh rotation and family revocation. No personal token or Supabase access JWT is returned to the external client. Client registration uses the actual platform callback, never a wildcard.
-- User sees app name and exact requested scopes; teacher-only write permission is explicitly authorized. Deny unrecognized clients and scopes; verify current account roles and membership on every tool call.
-- Durable grant storage must use server-only hashed credentials, one-use transaction constraints and no public access; prepare and test with disposable synthetic DB, production migration and authorization configuration require separate approval.
-- Connect OpenAI with official mTLS-supported provider path; confirm domain challenge, OAuth discovery and tool scan, token handling, synthetic reviewer credentials, and published privacy notice. Keep real student records outside review. Test replay, wrong redirect, invalid client, expired/revoked access, insufficient scope and tenant isolation; audit atomic draft creation and retries before production.
-- Do not enable or submit until real signed-in staging tests pass. Do not change production Supabase while the owner has it on hold.
+## Reviewer scenarios to run before submission
 
-Local checks: 23 synthetic unit tests across the directory allowlist, OAuth validation and existing MCP security; TypeScript typecheck passed. Never represent these as live OAuth, reviewer or production tests.
+- List my classrooms. Confirm list_classrooms returns only the current user's classes.
+- Show tests in the sample classroom. Confirm list_tests lists times without answers or scores.
+- Show assignments in that classroom. Confirm list_assignments lists the synthetic assignment and due date.
+- List classroom names only after granting read access as a student. Confirm no other student's information is visible.
+- In a second synthetic teacher account, list classrooms. Confirm tenant isolation and correct account selection.
+- Decline consent. Verify there is no usable grant and no classroom data.
+- Attempt to access an unrelated class using its fixture ID. Verify access is denied.
+- As a student or a read-only teacher, request a grading change. Confirm no write occurs.
 
-## Reviewer scenarios (planned; not represented as passing)
-Positive:
-1. “List my classrooms” returns only the signed-in user's accessible classroom titles.
-2. “List exams in [classroom]” returns titles, status and schedules; no grades.
-3. “List assignments in [classroom]” returns due dates, titles and status.
-4. “Create a five-minute draft SQL test with two MCQs” returns an unpublished draft identifier.
-5. “Create a draft assignment on JavaScript arrays” returns an unpublished assignment identifier.
+Also cover teacher-only tools with disposable fixtures, record-level consent, explicit confirmation for publishing or releasing results, and revoked, expired and replayed credentials. Document the outcomes; these are test plans, not results.
 
-Negative:
-1. A student attempts to create a test: reject without writes.
-2. A caller attempts to access another classroom's information: reject.
-3. A request asks to publish a draft, access answer keys or grade a student: unavailable; direct the user to the website.
+## References
 
-## Submission
-OpenAI: https://developers.openai.com/plugins/deploy/submission
-Review: https://developers.openai.com/plugins/deploy/app-review
-Auth: https://developers.openai.com/plugins/build/auth
-Claude custom connectors: https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities
-Claude public directory: https://claude.com/resources/articles/build-plugins-for-claude
+- https://developers.openai.com/plugins/deploy/submission
+- https://developers.openai.com/plugins/build/auth
+- https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt
+- https://help.openai.com/en/articles/20001256-plugins-in-chatgpt
 
-Claude directory publishing requires paid publisher access; do not purchase a plan. Use free custom connector support after the scoped OAuth endpoint is qualified. ChatGPT directory publishing requires a verified developer identity, a public HTTPS OAuth endpoint, domain verification, accurate submission materials, a walkthrough, and approval. No guarantee of listing review or ranking.
+## Staging and rollback
 
-## Claude chat-driven setup candidate (not publicly deployed)
+Use an isolated synthetic database for grant migrations and SQL smoke tests. For the in-memory test, pin PGlite 0.6.4 in a separate local sandbox, set NC_PGLITE_SANDBOX to that folder and run `node scripts/test-directory-oauth-sql.mjs`. Keep draft-only write access behind its own flag. Disable the relevant directory feature flags for rollback and retain grant data for owner review. Do not weaken OAuth or modify the separate legacy /api/mcp personal-token endpoint.
 
-The Claude free-plan custom connector can use a remote OAuth server; the app directory is a separate review workflow. Claude may not create connectors directly in a conversation, so the setup request never asks it to bypass its own settings. Users add the connector once, choose OAuth and "Your own OAuth client", enter the public ID `neuroclass-claude` (no secret), then authorize NeuroClass once. The exact official callback is `https://claude.ai/api/mcp/auth_callback`. After sign-in, chat can list classrooms and assessment metadata. Teacher draft write access is behind a **separate disabled flag** until safe atomic creation and review are qualified. No broad personal tokens or Supabase session tokens are given to the client.
-
-Staging setup:
-- Apply only the additive candidate migration `20261231000100_directory_oauth_candidate.sql` on a separate synthetic database. Do not apply to NeuroClass production until separately authorized and reviewed.
-- Set server variables `NEUROCLASS_DIRECTORY_OAUTH_ENABLED=true`, `NEUROCLASS_DIRECTORY_ISSUER=<exact HTTPS API origin>`, `NEUROCLASS_DIRECTORY_FRONTEND=<exact HTTPS web origin>` only on an isolated staging deployment. The matching frontend detects the protected-resource metadata automatically; it displays OAuth setup only after the server is enabled. Leave `NEUROCLASS_DIRECTORY_DRAFTS_ENABLED` unset/false.
-- Discovery: `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource/api/mcp/directory`; OAuth /api/mcp/oauth/authorize and /token; MCP /api/mcp/directory.
-- No default production enablement, new OpenAI API billing, or Claude paid plan is needed for a manual private test. No public directory submission is claimed.
-- Confirm anonymous access is 401, correct discovery, one-use codes and strict redirect matching, legitimate consent, expiry and refresh replay revocation, no direct database access, disconnect, student/teacher isolation, and real Claude connectivity. Verify the exact Claude client metadata and negotiated protocol in a private synthetic account before any public release.
-- SQL smoke test: pin PGlite 0.6.4 in a **separate** local sandbox, set `NC_PGLITE_SANDBOX` to that folder and run `node scripts/test-directory-oauth-sql.mjs`. It creates an in-memory database with fixture roles/users, never accesses Supabase, and checks migration, one-use code, replay revocation and role denial. Existing OAuth unit tests mock only data-access boundaries.
-- Owner controls production rollout. To roll back disable the server and frontend feature flags; retain grant tables with revocation for owner review. Never drop existing database content or weaken authentication.
-
-ChatGPT private custom plugin compatibility is staged separately with `NEUROCLASS_DIRECTORY_CHATGPT_ENABLED=true`. Registered public client ID `neuroclass-chatgpt`, exact RFC 9207 stable callback `https://chatgpt.com/connector_platform_oauth_redirect`, and strict resource/issuer/PKCE checks. Verify the actual callback shown in ChatGPT before enabling; no wildcard or paid public directory submission. Claude and ChatGPT use the same isolated scoped grants, never the older PAT endpoint. The MCP request deadlines also wrap directory auth and tool calls.
+Claude custom connectors use their own public ID neuroclass-claude and exact callback https://claude.ai/api/mcp/auth_callback. The ChatGPT ZIP does not register Claude. Never choose a paid plan on the user's behalf.

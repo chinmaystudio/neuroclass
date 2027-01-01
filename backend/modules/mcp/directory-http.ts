@@ -149,9 +149,17 @@ async function connectionsBounded(request:Request){
   try{
     const user=await mcpPhase('authentication',MCP_BUDGETS.authMs,()=>authenticate(request));
     if(request.method==='GET'){
-      const {data,error:e}=await db().from('nc_mcp_oauth_grants').select('id,client_id,scopes,created_at,expires_at').eq('user_id',user.id).is('revoked_at',null).not('code_consumed_at','is',null).gt('expires_at',new Date().toISOString()).order('created_at',{ascending:false}).limit(50);
+      const {data,error:e}=await db().from('nc_mcp_oauth_grants').select('id,client_id,scopes,created_at,expires_at').eq('user_id',user.id).eq('resource',c.resource).is('revoked_at',null).not('code_consumed_at','is',null).gt('expires_at',new Date().toISOString()).order('created_at',{ascending:false}).limit(50);
       if(e)throw new ApiError(503,'Unable to list connections.','unavailable');
-      return jsonResponse({connections:data??[]},200,cors);
+      const clients=eligibleClients();
+      // Keep disabled grants visible for revocation, but never advertise disabled permissions.
+      const connections=(data??[]).map(row=>{
+        const policy=clients.find(client=>client.id===row.client_id);
+        const scopes=policy && Array.isArray(row.scopes)
+          ? policy.scopes.filter(scope=>row.scopes.includes(scope)) : [];
+        return {...row,scopes};
+      });
+      return jsonResponse({connections},200,cors);
     }
     const {id}=z.object({id:z.string().uuid()}).strict().parse(await readBoundedJson(request,4096));
     return jsonResponse(await revokeDirectoryGrant(user,id),200,cors);

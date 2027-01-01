@@ -124,10 +124,12 @@ describe('disabled by default and Claude OAuth HTTP endpoints',()=>{
    expect(beginAuthorization(mk(uri,'teacher:manage')).status).toBe(400);
    expect(beginAuthorization(mk(uri,'unrecognized')).status).toBe(400);
  });
- it('keeps one direct, credential-free prompt for the enabled clients',async()=>{
+ it('directs missing tools to setup without launching another registration attempt',async()=>{
    const info=await connectionManifest().json();
    expect(info.setup_prompt).toContain(resource);
    expect(info.setup_prompt).toContain('list_classrooms');
+   expect(info.setup_prompt).toContain('Integrations');
+   expect(info.setup_prompt).not.toMatch(/try automatic registration|open the NeuroClass approval/i);
    expect(info.setup_prompt).not.toContain('teacher:');
    expect(info.setup_prompt).not.toMatch(/nc_(live|code|access|refresh)_/);
  });

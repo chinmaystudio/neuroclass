@@ -1,70 +1,172 @@
-import React,{useEffect,useState} from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lms/api';
 import { getApiUrl } from '../../config/apiConfig';
 import { useAuth } from '../../context/AuthContext';
-import { Card, Button, useConfirm,useToast } from '../../components/ui';
+import { Card, Button, useConfirm, useToast } from '../../components/ui';
+import { hasClassroomGrant, permissionScopes, validListing } from './connectorState';
 
-type Connection={id:string;client_id:string;scopes:string[];created_at:string;expires_at:string};
-const READ=['classrooms:read','assessments:read'];
-const CLIENTS=[
- {id:'neuroclass-chatgpt',name:'ChatGPT',page:'https://chatgpt.com/plugins',help:'https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt',steps:'Open Plugins, choose the plus (+) button, then Add custom MCP server. Enter the details below. Connect and permit access, then @mention NeuroClass in a new chat.'},
- {id:'neuroclass-claude',name:'Claude',page:'https://claude.ai/customize/connectors',help:'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp',steps:'Open Connectors and add a custom connector. Choose OAuth and your own OAuth client, enter the public Client ID below, leave the secret blank, and select Connect.'}
-] as const;
-export function ClaudeOAuthSetup(){
-  const endpoint=new URL(getApiUrl('/api/mcp/directory'),window.location.origin).href;
-  const {userRole}=useAuth();
-  const toast=useToast(),confirm=useConfirm();
-  const [connections,setConnections]=useState<Connection[]>([]);
-  const [error,setError]=useState('');
-  const [available,setAvailable]=useState<{prompts:Record<string,string>;clients:string[];scopes:string[]}|null>(null);
-  const [status,setStatus]=useState<'loading'|'ready'|'unavailable'>('loading');
-  const [permission,setPermission]=useState<'read'|'manage'|'records'>('read');
-  const [selected,setSelected]=useState('neuroclass-chatgpt');
-  const [retry,setRetry]=useState(0);
-  async function load(){
-    try{setConnections((await api.getLegacy<{connections:Connection[]}>('/api/mcp/oauth/connections')).connections);setError('')}catch{setError('Connection status is temporarily unavailable.');}}
-  useEffect(()=>{setStatus('loading');let mounted=true;const controller=new AbortController();const timeout=window.setTimeout(()=>controller.abort(),8000);void fetch(getApiUrl('/.well-known/neuroclass-mcp.json'),{cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal}).then(async r=>{if(!r.ok)throw Error('Unavailable');const x=await r.json();const clients=x?.oauth?.registered_clients;if(x?.url!==new URL(endpoint,window.location.origin).href||typeof x.setup_prompt!=='string'||x.setup_prompt.length>4000||!x.setup_prompt.includes(x.url)||!Array.isArray(clients)||!clients.length||!clients.every((c:{client_id:string;scopes:unknown})=>typeof c?.client_id==='string'&&Array.isArray(c.scopes)))throw Error('Invalid connector metadata');const ids=clients.map((c:{client_id:string})=>c.client_id);if(mounted){setAvailable({prompts:{read:x.setup_prompt,manage:x.setup_prompts?.manage,records:x.setup_prompts?.records},clients:ids,scopes:clients[0].scopes});setStatus('ready');if(!ids.includes('neuroclass-chatgpt'))setSelected('neuroclass-claude');void load();}}).catch(()=>{if(mounted)setStatus('unavailable')}).finally(()=>window.clearTimeout(timeout));return()=>{mounted=false;controller.abort();window.clearTimeout(timeout)}},[endpoint,retry]);
-  const canManage=!!available?.prompts.manage&&userRole==='teacher'&&!!available?.scopes.includes('teacher:manage');
-  const canGrade=!!available?.prompts.records&&canManage&&!!available?.scopes.includes('teacher:records');
-  const scopes=[...READ,...(canManage&&permission!=='read'?['teacher:manage']:[]),...(canGrade&&permission==='records'?['teacher:records']:[])];
-  const client=CLIENTS.find(c=>c.id===selected&&available?.clients.includes(c.id));
-  const info=client?['Name: NeuroClass','Server URL: '+endpoint,'Transport: Streamable HTTP','Authentication: OAuth (authorization code + PKCE S256)','Client ID: '+client.id,'Client secret: leave blank','Scopes (if configurable): '+scopes.join(' ')].join('\n'):'';
-  const chosenPrompt=canGrade&&permission==='records'?'records':canManage&&permission!=='read'?'manage':'read';
-  const setupPrompt=available?.prompts[chosenPrompt]??available?.prompts.read??'';
-  const copy=async(text:string)=>{try{await navigator.clipboard.writeText(text);toast.success('Copied.')}catch{toast.error('Could not copy. Select the text manually.')}};
-  const revoke=async(id:string)=>{if(!(await confirm({title:'Disconnect this AI client?',body:'This connection will stop working. Your classroom data will not change.',confirmLabel:'Disconnect',tone:'danger'})))return;try{await api.postLegacy('/api/mcp/oauth/connections',{id});await load();toast.success('Connection disconnected.')}catch{toast.error('Unable to disconnect. Try again.')}};
+type Connection = { id: string; client_id: string; scopes: string[]; expires_at: string };
+type Client = { client_id: string; scopes: string[] };
+const CHATGPT = 'neuroclass-chatgpt';
+const PRODUCTION = 'https://neuroclass-swart.vercel.app/api/mcp/directory';
+const clients = [
+  { id: CHATGPT, name: 'ChatGPT', page: 'https://chatgpt.com/plugins',
+    help: 'https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt' },
+  { id: 'neuroclass-claude', name: 'Claude', page: 'https://claude.ai/customize/connectors',
+    help: 'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp' },
+];
+const verifyPrompt = 'Use only the NeuroClass plugin in this chat. Call list_classrooms and show only classroom names. If the tool is missing, stop and tell me to enable NeuroClass in this workspace. Never ask for credentials, access my computer or GitHub, make changes or guess results.';
+
+export function ClaudeOAuthSetup() {
+  const endpoint = new URL(getApiUrl('/api/mcp/directory'), window.location.origin).href;
+  const { user, userRole } = useAuth();
+  const toast = useToast(), confirm = useConfirm();
+  const [providers, setProviders] = useState<Client[] | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [selected, setSelected] = useState(CHATGPT);
+  const [permission, setPermission] = useState<'read' | 'manage' | 'records'>('read');
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [accessOwner, setAccessOwner] = useState<string>();
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const generation = useRef(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    let active = true;
+    setProviders(null);
+    async function discover() {
+      const response = await fetch(getApiUrl('/.well-known/neuroclass-mcp.json'), {
+        cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal,
+      });
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      const registered: Client[] = data?.oauth?.registered_clients;
+      if (data?.url !== endpoint || data?.oauth?.pkce_method !== 'S256' ||
+          !Array.isArray(registered)) throw Error();
+      const supported = registered.filter(c => clients.some(p => p.id === c?.client_id) &&
+        Array.isArray(c.scopes) && c.scopes.includes('classrooms:read') && c.scopes.includes('assessments:read'));
+      if (!active) return;
+      setProviders(supported);
+      setSelected(current => supported.some(c => c.client_id === current) ? current : supported[0]?.client_id ?? '');
+    }
+    void discover().catch(() => { if (active) setProviders([]); }).finally(() => window.clearTimeout(timeout));
+    return () => { active = false; controller.abort(); window.clearTimeout(timeout); };
+  }, [endpoint, retry]);
+
+  const refresh = useCallback(async () => {
+    const version = ++generation.current;
+    setStatus('loading');
+    try {
+      const result = await api.getLegacy<{ connections: Connection[] }>('/api/mcp/oauth/connections');
+      if (!Array.isArray(result.connections)) throw Error();
+      if (version === generation.current) {
+        setConnections(result.connections);
+        setAccessOwner(user?.id);
+        setStatus('ready');
+      }
+    } catch {
+      if (version === generation.current) { setConnections([]); setStatus('error'); }
+    }
+  }, [user?.id]);
+  useEffect(() => {
+    if (!providers?.length || !user?.id) return;
+    void refresh();
+    const onFocus = () => { void refresh(); };
+    window.addEventListener('focus', onFocus);
+    return () => { generation.current++; window.removeEventListener('focus', onFocus); };
+  }, [providers, user?.id, refresh]);
+
+  const client = clients.find(c => c.id === selected);
+  const supported = providers?.find(c => c.client_id === selected)?.scopes ?? [];
+  const canManage = userRole === 'teacher' && supported.includes('teacher:manage');
+  const canGrade = canManage && supported.includes('teacher:records');
+  const mode = canGrade && permission === 'records' ? 'records' : canManage && permission !== 'read' ? 'manage' : 'read';
+  const scopes = permissionScopes(mode);
+  const isChatGPT = selected === CHATGPT;
+  const listing = isChatGPT && endpoint === PRODUCTION
+    ? validListing((import.meta as { env?: { VITE_NEUROCLASS_CHATGPT_LISTING?: string } }).env?.VITE_NEUROCLASS_CHATGPT_LISTING)
+    : null;
+  const current = accessOwner && accessOwner === user?.id ? connections : [];
+  const authorized = status === 'ready' && hasClassroomGrant(current, selected);
+  const copy = async (value: string) => {
+    try { await navigator.clipboard.writeText(value); toast.success('Copied.'); }
+    catch { toast.error('Could not copy. Select the text manually.'); }
+  };
+  async function revoke(id: string) {
+    if (!(await confirm({ title: 'Disconnect this AI client?', body: 'This stops access through this authorization. Your classroom data will stay in NeuroClass.', confirmLabel: 'Disconnect', tone: 'danger' }))) return;
+    try {
+      await api.postLegacy('/api/mcp/oauth/connections', { id });
+      await refresh();
+      toast.success('Disconnected.');
+    } catch { toast.error('Unable to disconnect. Try again.'); }
+  }
+
   return <Card as="section" className="mt-4" aria-labelledby="direct-oauth">
-    <h2 id="direct-oauth" className="text-card text-ink">Connect your AI agent</h2>
-    <p className="mt-2 text-support text-ink-2">Paste one prompt into your AI chat. Approve the connection in NeuroClass when asked. No personal token or local software is needed.</p>
-    {status==='loading'?<p className="mt-3 text-support" role="status">Checking available remote clients…</p>:status==='unavailable'?<p className="mt-3 text-support" role="alert">Unable to load OAuth setup right now. Do not paste an access token into chat. <Button variant="outline" size="sm" onClick={()=>setRetry(n=>n+1)}>Try again</Button></p>:<>
-    {canManage&&<fieldset className="mt-4 space-y-2"><legend className="text-support font-medium">Choose which permissions to request</legend>
-      <label className="flex gap-2 text-support"><input type="radio" name="nc-oauth-scope" checked={permission==='read'} onChange={()=>setPermission('read')}/>Read-only classroom and assessment summaries</label>
-      <label className="flex gap-2 text-support"><input type="radio" name="nc-oauth-scope" checked={permission==='manage'} onChange={()=>setPermission('manage')}/>Teacher management (create, edit and publish assessments)</label>
-      {canGrade&&<label className="flex gap-2 text-support"><input type="radio" name="nc-oauth-scope" checked={permission==='records'} onChange={()=>setPermission('records')}/>Teacher management + student submissions and grading (shares educational records with the AI provider)</label>}
-    </fieldset>}
-    <div className="mt-4 space-y-3">
-      <Button onClick={()=>void copy(setupPrompt)}>Copy connection prompt</Button>
-      <details><summary className="cursor-pointer text-support font-medium">View prompt</summary>
-        <pre className="my-3 whitespace-pre-wrap break-words rounded-control border border-line bg-surface-2 p-3 text-support">{setupPrompt}</pre>
-      </details>
-    </div>
-    <details className="mt-4">
-      <summary className="cursor-pointer text-support font-medium">My AI app requires one-time connector setup</summary>
-      <p className="mt-2 text-support text-ink-2">Some apps cannot add servers from chat. Use the server URL with OAuth and automatic registration. Only approved callbacks work. If the app needs a public ID, choose it below. Never paste a secret into chat.</p>
-      <div className="mt-4 flex flex-wrap gap-2" aria-label="AI client">{CLIENTS.filter(c=>available?.clients.includes(c.id)).map(c=><Button key={c.id} variant={selected===c.id?'primary':'outline'} onClick={()=>setSelected(c.id)}>{c.name}</Button>)}</div>
-      {client&&<div className="mt-4">
-      <p className="mt-2 text-support text-ink-2">{client.steps} If your plan or workspace does not allow custom connectors, use an eligible account; a prompt cannot bypass that restriction.</p>
-      <pre className="my-3 whitespace-pre-wrap break-words rounded-control border border-line bg-surface-2 p-3 text-support">{info}</pre>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" onClick={()=>void copy(info)}>Copy connection details</Button>
-        <Button variant="outline" onClick={()=>void copy(endpoint)}>Copy server URL</Button>
-        <a href={client.page} target="_blank" rel="noopener noreferrer" className="text-primary underline text-support">Open {client.name}</a>
-        <a href={client.help} target="_blank" rel="noopener noreferrer" className="text-primary underline text-support">Official setup help</a>
-      </div>
-      </div>}
-    </details>
-    <div className="mt-5 flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium">Your OAuth connections</h3><Button variant="outline" size="sm" onClick={()=>void load()}>Refresh connections</Button></div>
-    {error?<p role="alert">{error}</p>:connections.length===0?<p className="text-support text-ink-2">No active OAuth connections. Connect in your AI app.</p>:<ul className="mt-2 space-y-2">{connections.map(c=><li key={c.id} className="flex flex-wrap justify-between gap-3 rounded-control border border-line p-3"><div className="min-w-0"><p>{CLIENTS.find(x=>x.id===c.client_id)?.name??c.client_id}</p><p className="text-support">{c.scopes.join(', ')} · expires {new Date(c.expires_at).toLocaleDateString()}</p><p className="text-support break-all">Connection reference: {c.id} (not a credential)</p></div><Button variant="outline" size="sm" onClick={()=>void revoke(c.id)}>Disconnect</Button></li>)}</ul>}
-    </>}
-  </Card>
+    <h2 id="direct-oauth" className="text-card text-ink">Connect your AI app</h2>
+    <p className="mt-2 text-support text-ink-2">Add NeuroClass once in your AI app and approve access here. Never paste a password or token into chat.</p>
+    {!providers ? <p role="status">Checking supported apps…</p> : !providers.length || !client ?
+      <p role="alert" className="mt-3 text-support">OAuth setup is unavailable. <Button variant="outline" size="sm" onClick={() => setRetry(n => n + 1)}>Try again</Button></p> :
+      <>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {clients.filter(c => providers.some(p => p.client_id === c.id)).map(c =>
+            <Button key={c.id} variant={selected === c.id ? 'primary' : 'outline'}
+              onClick={() => { setSelected(c.id); setPermission('read'); }}>{c.name}</Button>)}
+        </div>
+        {!providers.some(p => p.client_id === CHATGPT) && <p className="mt-2 text-support">ChatGPT is disabled on this server.</p>}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <p role="status" className="text-support">{status === 'loading' ? 'Checking authorizations…' :
+            status === 'error' ? 'Could not check authorization. Refresh to try again.' :
+            authorized ? 'NeuroClass has issued classroom access for ' + client.name + '. Enable it in the workspace you are using.' :
+            'No active classroom authorization for ' + client.name + '.'}</p>
+          <Button variant="outline" size="sm" onClick={() => void refresh()}>Refresh access</Button>
+        </div>
+        {authorized && <div className="mt-3 space-y-2">
+          <p className="text-support">Start a chat with NeuroClass enabled. A classroom lookup confirms this workspace can use your connection.</p>
+          <Button onClick={() => void copy(verifyPrompt)}>Copy classroom check</Button>
+          <details><summary className="cursor-pointer text-support">View prompt</summary><p className="text-support">{verifyPrompt}</p></details>
+        </div>}
+        <details key={selected + String(authorized)} open={!authorized} className="mt-4">
+          <summary className="cursor-pointer text-support font-medium">{authorized ? 'Set up another workspace or change access' : 'Set up ' + client.name}</summary>
+          {canManage && <fieldset className="mt-3 space-y-2">
+            <legend className="text-support font-medium">Permissions to request</legend>
+            <label className="flex gap-2 text-support"><input type="radio" name="nc-scope" checked={mode === 'read'} onChange={() => setPermission('read')} />Read classrooms and assessment summaries</label>
+            <label className="flex gap-2 text-support"><input type="radio" name="nc-scope" checked={mode === 'manage'} onChange={() => setPermission('manage')} />Also manage classrooms and publish assessments</label>
+            {canGrade && <label className="flex gap-2 text-support"><input type="radio" name="nc-scope" checked={mode === 'records'} onChange={() => setPermission('records')} />Also share student submissions and grades with this provider for grading</label>}
+          </fieldset>}
+          <div className="mt-4 space-y-3 text-support">
+            {listing && <p><a href={listing} target="_blank" rel="noopener noreferrer" className="text-primary underline">Open NeuroClass in ChatGPT</a> and review the permissions on the approval screen.</p>}
+            {isChatGPT && endpoint === PRODUCTION && <p>
+              <a className="text-primary underline" href={'/plugins/neuroclass-' + mode + '.zip'} download>Download NeuroClass plugin ZIP</a>
+              {' '}for the selected permissions. If available, choose Plugins → Add ZIP file in ChatGPT on the web. Importing a ZIP still requires authorization.
+            </p>}
+            <p>{isChatGPT ? 'For manual setup, open Plugins → + → Add custom MCP server. If neither option appears, check with the workspace owner. A chat prompt cannot install a plugin.' :
+              'Open Connectors and add a custom connector. Select OAuth.'}</p>
+            <p>Enter NeuroClass as the name and use automatic OAuth registration. Use the public ID below only if required. Leave the secret blank.</p>
+            <div className="rounded-control border border-line bg-surface-2 p-3">
+              <code className="block break-all">{endpoint}</code>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" onClick={() => void copy(endpoint)}>Copy server URL</Button>
+                <a className="self-center text-primary underline" href={client.page} target="_blank" rel="noopener noreferrer">Open {isChatGPT ? 'ChatGPT Plugins' : 'Claude Connectors'}</a>
+              </div>
+              <p className="mt-3">Streamable HTTP · OAuth with PKCE S256</p>
+              <p>Public client ID <code>{selected}</code></p>
+              <p className="break-words">Scopes if supported <code>{scopes.join(' ')}</code></p>
+            </div>
+            <p>Review the permissions in NeuroClass. Approve only those you need, then return here and refresh access. <a href={client.help} className="text-primary underline" target="_blank" rel="noopener noreferrer">Official setup help</a></p>
+          </div>
+        </details>
+        {status === 'ready' && current.length > 0 && <div className="mt-5">
+          <h3 className="font-medium">Your authorizations</h3>
+          <ul className="mt-2 space-y-2">{current.map(c =>
+            <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-line p-3">
+              <div className="min-w-0"><p>{clients.find(x => x.id === c.client_id)?.name ?? c.client_id}</p>
+                <p className="text-support break-words">{c.scopes.join(', ') || 'Access disabled'} · expires {new Date(c.expires_at).toLocaleDateString()}</p>
+                <p className="text-support break-all">Reference {c.id}</p>
+              </div>
+              <Button variant="outline" size="sm" onClick={() => void revoke(c.id)}>Disconnect</Button>
+            </li>)}</ul>
+        </div>}
+      </>}
+  </Card>;
 }

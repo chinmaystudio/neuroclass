@@ -56,11 +56,12 @@ export function extraClients(raw: string | undefined, reserved: readonly Directo
 }
 
 export function setupPrompt(url: string, clients: readonly DirectoryClient[], scopes: readonly string[] = READ_SCOPES) {
-  const ids = clients.map(c => c.label + ': ' + c.id).join('; ');
+  const names = clients.filter(c => scopes.every(s => c.scopes.some(item => item === s)))
+    .map(c => c.label).join(', ');
   return [
-    'Connect NeuroClass and list my classrooms. Use my existing NeuroClass MCP connection if available.',
-    'Otherwise, use this app’s native remote MCP setup for ' + url + ' (Streamable HTTP, OAuth with PKCE S256, no secret). Try automatic registration; if an ID is required use only your own client’s public ID (' + ids + ').',
-    'Request ' + scopes.join(' ') + ' only. Open the NeuroClass approval screen for me. Never ask for credentials in chat. Do not access my computer, a terminal, GitHub or unrelated tools.',
-    'Call list_classrooms and show only classroom names. Do not make changes or claim success without a tool result. If this app cannot add a connector, stop and give the single required setup step or exact restriction. Do not retry in a loop.'
+    'Use the existing NeuroClass connection in this chat. Call list_classrooms and show only classroom names.',
+    'If the tool is missing, stop. Enable NeuroClass in this workspace or open NeuroClass → Integrations for one-time setup (' + names + ').',
+    'Do not make changes, retry, access my computer, terminal or GitHub, or use unrelated tools. Never ask for credentials in chat.',
+    'Connection reference only: ' + url + ' · ' + scopes.join(' ') + '.'
   ].join(' ');
 }

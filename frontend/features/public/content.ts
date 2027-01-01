@@ -94,7 +94,7 @@ export const GUIDES: Guide[] = [
       {
         heading: 'Connect a compatible AI agent through MCP',
         paragraphs: [
-          'The Model Context Protocol integration lets a compatible client call listed classroom tools using a personal access token. Teachers can manage tests, assignments and results; students can join a class and look up their own work and released results.',
+          'Connect ChatGPT or Claude with OAuth from Integrations. After approval, students can check their classroom and assessment schedules. Teachers can grant additional access for assessment management and grading.',
           'An agent does not gain administrator rights. Tools still require valid authentication, role permissions and classroom access. Revoke tokens that are no longer needed. Read the MCP integration guide for client setup and the exact tool list.'
         ]
       },
@@ -261,15 +261,20 @@ export const GUIDES: Guide[] = [
         ],
       },
       {
-        heading: 'Paste the NeuroClass connection prompt',
-        paragraphs: ['Open Integrations, select Copy connection prompt and paste it into the AI chat. The agent checks for a connection first. If it can add a remote server, follow the sign-in prompt and approve the permissions in NeuroClass. Otherwise, expand the one-time setup details in Integrations and use the app’s connector settings. Only approved callback addresses can register. Ask the agent to list your classrooms to verify. Never paste a password or access token into chat.'],
+        heading: 'Connect once in your AI app',
+        steps: [
+          'Open Integrations in NeuroClass. Choose ChatGPT or Claude and review the permissions. Start with read access to list classrooms.',
+          'In ChatGPT, enable NeuroClass if your workspace already has it. Otherwise, use Add ZIP file under Plugins if available, or add the custom MCP server using the URL in Integrations. In Claude, open Connectors and add the remote server. Your account or administrator may restrict these options.',
+          'Sign in on NeuroClass and approve the requested permissions. Return to Integrations to check the authorization. An authorization can exist in another workspace, so also enable NeuroClass in the chat where you want to use it.',
+          'Ask the connected app to list your classroom names. If the tool is missing, check the selected workspace and plugin. A prompt alone cannot install it. Never paste passwords or personal tokens into chat.',
+        ],
       },
       {
         heading: 'Create a token (legacy compatible clients)',
         steps: [
           'Sign in to NeuroClass.',
           'Open the account menu (top right) and choose “Connect AI (MCP)”. You can also go directly to /teacher/integrations or /student/integrations.',
-          'Choose Create token, name it after the client that will use it (for example “My laptop — Claude Desktop”), and copy the token it shows. You only see it once.',
+          'Choose Create token, name it after the client that will use it (for example “My private MCP client”), and copy the token it shows. You only see it once.',
         ],
       },
       {

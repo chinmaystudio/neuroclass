@@ -1,0 +1,28 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { hasClassroomGrant, permissionScopes, validListing } from '../frontend/features/integrations/connectorState';
+
+test('classroom verification requires an unexpired grant for the selected client', () => {
+  const grant = { client_id: 'neuroclass-chatgpt', scopes: ['classrooms:read'], expires_at: '2030-01-01T00:00:00Z' };
+  const now = Date.parse(grant.expires_at) - 1;
+  assert.equal(hasClassroomGrant([grant], grant.client_id, now), true);
+  assert.equal(hasClassroomGrant([grant], 'neuroclass-claude', now), false);
+  assert.equal(hasClassroomGrant([grant], grant.client_id, now + 1), false);
+  assert.equal(hasClassroomGrant([{ ...grant, scopes: [] }], grant.client_id, now), false);
+  assert.equal(hasClassroomGrant([], grant.client_id, now), false);
+});
+
+test('only the records option requests classroom grading access', () => {
+  const read = ['classrooms:read', 'assessments:read'];
+  assert.deepEqual(permissionScopes('read'), read);
+  assert.deepEqual(permissionScopes('manage'), [...read, 'teacher:manage']);
+  assert.deepEqual(permissionScopes('records'), [...read, 'teacher:manage', 'teacher:records']);
+});
+
+test('only accept an explicit ChatGPT listing URL', () => {
+  const valid = 'https://chatgpt.com/plugins/neuroclass/plugin_example';
+  assert.equal(validListing(valid), valid);
+  for (const url of [undefined, 'https://chatgpt.com/plugins', 'https://chatgpt.com.example.org/plugins/x', 'https://chatgpt.com/plugins/../x', 'javascript:alert(1)']) {
+    assert.equal(validListing(url), null);
+  }
+});
