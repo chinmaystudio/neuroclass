@@ -26,13 +26,16 @@ export function registerConnector(input: unknown, clients: readonly DirectoryCli
   if (!Array.isArray(grants) || !grants.includes('authorization_code') ||
       grants.some(g => g !== 'authorization_code' && g !== 'refresh_token') ||
       !Array.isArray(responses) || responses.length !== 1 || responses[0] !== 'code') return invalid('invalid_client_metadata');
-  if (m.scope !== undefined && (typeof m.scope !== 'string' ||
-      m.scope.split(' ').some(s => !client.scopes.some(allowed => s === allowed)))) return invalid('invalid_client_metadata');
+  // A scope-less remote host must be offered the enabled capabilities at consent.
+  // Registration is not authorization: explicit read-only requests remain exact.
+  const requestedScope = m.scope === undefined || m.scope === '' ? client.scopes.join(' ') : m.scope;
+  if (typeof requestedScope !== 'string' || new Set(requestedScope.split(' ')).size !== requestedScope.split(' ').length ||
+      requestedScope.split(' ').some(s => !client.scopes.some(allowed => s === allowed))) return invalid('invalid_client_metadata');
   // Name, URLs and identity always come from server policy, not caller metadata.
   return { status: 201, body: {
     client_id: client.id, client_name: client.label, redirect_uris: [client.redirectUri],
     token_endpoint_auth_method: 'none', grant_types: grants, response_types: ['code'],
-    scope: m.scope ?? READ_SCOPES.join(' '),
+    scope: requestedScope,
   }};
 }
 
@@ -68,6 +71,7 @@ export function setupPrompt(url: string, clients: readonly DirectoryClient[], sc
     'Use ' + url + ' (Streamable HTTP, OAuth with PKCE S256, automatic registration, no secret).',
     'Only if needed, use your own public client ID: ' + ids + '. Request only ' + scopes.join(' ') + '.',
     'Let me approve in NeuroClass. Call list_classrooms and show only names. Never ask for credentials or use my computer, terminal or GitHub.',
+    ...(scopes.includes('teacher:manage') ? ['Verify create_test and create_assignment are present without calling them. If the existing connector is read-only, ask me to reconnect once and approve the teacher permissions.'] : []),
     'If setup is unavailable, give one link to your connector settings and the server URL. Do not retry or claim a connection without a tool result.'
   ].join(' ');
 }

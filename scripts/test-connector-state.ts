@@ -75,3 +75,12 @@ test('guided setup stays on the selected provider and restricts consent', () => 
     }
   }
 });
+
+test('a write-scope setup does not mistake successful classroom listing for teacher access', () => {
+  const endpoint='https://fixture.invalid/api/mcp/directory';
+  const manage=connectionPrompt(endpoint,permissionScopes('manage'));
+  assert.ok(manage.includes('create_test')&&manage.includes('create_assignment')&&manage.includes('reconnect'));
+  assert.ok(connectedPrompt('records').includes('grading tools'));
+  assert.ok(guidedSetupPrompt('Claude','manage').includes('read-only grant'));
+  assert.ok(!connectedPrompt('read').includes('create_test'));
+});

@@ -128,7 +128,7 @@ export function ClaudeOAuthSetup() {
   const share = includeNames && userRole === 'teacher';
   const names = share && preview && preview.owner === user?.id ? preview.names : null;
   const hasAccess = status === 'ready' && hasRequestedAccess(current, selected, scopes);
-  const prompt = hasAccess && !share ? connectedPrompt() : connectionPrompt(endpoint, scopes, names, listing);
+  const prompt = hasAccess && !share ? connectedPrompt(mode) : connectionPrompt(endpoint, scopes, names, listing);
   const canSetUp = !!providers?.some(p => p.client_id === selected);
   const guide = endpoint === PRODUCTION && canSetUp && !share && !hasAccess && !(isChatGPT && listing)
     ? guidedSetupPrompt(isChatGPT ? 'ChatGPT' : 'Claude', mode) : null;
@@ -178,6 +178,7 @@ export function ClaudeOAuthSetup() {
         {canGrade && <option value="records">Also review submissions and grade</option>}
       </select>
     </label>}
+    {mode !== 'read' && <p className="mt-2 text-support" role="status">{hasAccess ? 'Selected teacher permissions are approved on a NeuroClass connection. Verify the same connector in your AI app.' : authorized ? 'Your existing connection is read-only or missing the selected permissions. Disconnect and reconnect it in the AI app, then select the teacher permissions on the NeuroClass consent screen. Changing this dropdown alone does not upgrade access.' : 'Select the teacher permissions on the NeuroClass consent screen when connecting. This dropdown does not grant access by itself.'}</p>}
     {mode === 'records' && <p className="mt-2 text-support">Approving grading access shares student work and grades with your AI provider.</p>}
     {userRole === 'teacher' && <label className="mt-3 flex items-start gap-2 text-support">
       <input type="checkbox" className="mt-1" checked={includeNames} onChange={e => {
@@ -213,15 +214,15 @@ export function ClaudeOAuthSetup() {
     </p>}
     {providers && providers.length > 0 && !canSetUp && <p className="mt-3 text-support" role="alert">{client?.name} is disabled on this server.</p>}
     {client && canSetUp && <details key={selected + String(hasAccess)} open={!hasAccess && !guide} className="mt-4 text-support">
-      <summary className="cursor-pointer font-medium">{hasAccess ? 'Set up another workspace' : 'Set up ' + client.name + ' manually'}</summary>
+      <summary className="cursor-pointer font-medium">{hasAccess ? 'Set up another workspace' : authorized && mode !== 'read' ? 'Reconnect ' + client.name + ' for teacher access' : 'Set up ' + client.name + ' manually'}</summary>
       <p className="my-2 text-ink-2">
         {directory ? 'Open the listing, install NeuroClass and approve access.' :
           isChatGPT ? 'Choose + → Add custom MCP server and name it NeuroClass Web. Paste the URL and select OAuth. Under Advanced OAuth settings choose automatic registration (DCR) and keep only the permissions below. Review the warning, create the plugin and install it.' :
           'Choose Add custom connector, paste the copied URL and continue with OAuth. Claude Free allows one custom connector.'}
-        {' '}Return here after approval.
+        {' '}{authorized && mode !== 'read' && !hasAccess ? 'Disconnect the old read-only connector in the AI app and reconnect once. Select the desired teacher permissions on the consent screen. ' : ''}Return here after approval.
       </p>
       <Button size="sm" variant="outline" onClick={() => void quickSetup()}>
-        {directory ? 'Install NeuroClass' : 'Copy URL and open ' + client.name + ' settings'}
+        {directory ? 'Install NeuroClass' : authorized && mode !== 'read' && !hasAccess ? 'Copy URL and reconnect ' + client.name : 'Copy URL and open ' + client.name + ' settings'}
       </Button>
       {copyFailed && <p className="mt-2" role="alert">Copy the URL below, then <a className="text-primary underline" href={client.page}>open {client.name} settings</a>.</p>}
       <details key={String(copyFailed)} open={copyFailed} className="mt-3">

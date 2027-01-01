@@ -57,7 +57,12 @@ function validatedQuery(input:unknown,resource:string):DirectoryAuthorization{
   if(q.response_mode==='query')delete q.response_mode;
   if(q.scope==='')delete q.scope;
   if(displayClient(q.client_id)===CHATGPT_CLIENT.id&&!q.resource)throw Error('Resource indicator required.');
-  return authorizeDirectoryQuery({...q,resource:q.resource??resource,scope:q.scope??READ_SCOPES.join(' ')},oauthClients(),resource);
+  const clients=oauthClients();
+  const client=clients.find(c=>c.id===q.client_id);
+  // RFC 6749 allows a server default when scope is omitted. Offer the enabled
+  // subset for this exact client, with teacher permissions independently opt-in.
+  // Never widen an explicit scope request.
+  return authorizeDirectoryQuery({...q,resource:q.resource??resource,scope:q.scope??client?.scopes.join(' ')??READ_SCOPES.join(' ')},clients,resource);
 }
 function canonicalQuery(a:DirectoryAuthorization) {
   return {client_id:a.clientId,redirect_uri:a.redirectUri,resource:a.resource,state:a.state,code_challenge:a.codeChallenge,code_challenge_method:'S256',response_type:'code',scope:a.scopes.join(' ')};
@@ -128,6 +133,7 @@ async function consentBounded(request:Request){
       return jsonResponse({redirect:url.href},200,cors);
     }
     if(approvedScopes&&(new Set(approvedScopes).size!==approvedScopes.length||approvedScopes.some(scope=>!a.scopes.includes(scope))))throw new ApiError(400,'Approved permissions must be a subset of the requested scopes.','invalid_scope');
+    if (!approvedScopes && a.scopes.some(scope=>scope==='drafts:write'||scope.startsWith('teacher:'))) throw new ApiError(400,'Explicit teacher permission selection is required.','invalid_scope');
     const chosen=approvedScopes?{...a,scopes:approvedScopes}:a;
     return jsonResponse({redirect:await mcpPhase('consent',MCP_BUDGETS.toolMs,()=>issueDirectoryCode(user,canonicalQuery(chosen),c.resource,oauthClients(),c.issuer))},200,cors);
   }catch(e){const res=error(e);for(const [k,v] of Object.entries(cors))if(v)res.headers.set(k,v);return res}

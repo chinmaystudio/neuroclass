@@ -73,6 +73,31 @@ describe('disabled by default and Claude OAuth HTTP endpoints',()=>{
  expect((await consent(mk(['classrooms:read']))).status).toBe(200);expect(issueDirectoryCode).toHaveBeenCalledWith(grant.user,expect.objectContaining({scope:'classrooms:read'}),resource,expect.any(Array),issuer);
  issueDirectoryCode.mockClear();expect((await consent(mk(['drafts:write']))).status).toBe(400);expect((await consent(mk(['classrooms:read','classrooms:read']))).status).toBe(400);expect(issueDirectoryCode).not.toHaveBeenCalled();
  });
+ it('offers enabled teacher scopes to a scope-less hosted client but never widens explicit read access',async()=>{
+   vi.stubEnv('NEUROCLASS_DIRECTORY_TEACHER_ENABLED','true');
+   vi.stubEnv('NEUROCLASS_DIRECTORY_CHATGPT_ENABLED','true');
+   vi.stubEnv('NEUROCLASS_DIRECTORY_DRAFTS_ENABLED','false');
+   const expected='classrooms:read assessments:read teacher:manage teacher:records';
+   for(const client of [{id:'neuroclass-claude',uri:query.redirect_uri},{id:'neuroclass-chatgpt',uri:'https://chatgpt.com/connector_platform_oauth_redirect'}]){
+     const post=(scope?:string)=>registerClient(new Request(issuer+'/api/mcp/oauth/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({redirect_uris:[client.uri],token_endpoint_auth_method:'none',...(scope===undefined?{}:{scope})})}));
+     expect((await (await post()).json()).scope).toBe(expected);
+     expect((await (await post('')).json()).scope).toBe(expected);
+     expect((await (await post('classrooms:read assessments:read')).json()).scope).toBe('classrooms:read assessments:read');
+     const {scope,...q}=query;
+     const begin=(scope?:string)=>beginAuthorization(new Request(issuer+'/api/mcp/oauth/authorize?'+new URLSearchParams({...q,client_id:client.id,redirect_uri:client.uri,...(scope===undefined?{}:{scope})})));
+     expect(new URL(begin().headers.get('location')!).searchParams.get('scope')).toBe(expected);
+     expect(new URL(begin('').headers.get('location')!).searchParams.get('scope')).toBe(expected);
+     expect(new URL(begin('classrooms:read assessments:read').headers.get('location')!).searchParams.get('scope')).toBe('classrooms:read assessments:read');
+   }
+   const explicit={...query,scope:expected};
+   const postConsent=(approvedScopes?:string[])=>consent(new Request(issuer+'/api/mcp/oauth/consent',{method:'POST',headers:{origin:frontend,'content-type':'application/json',authorization:'Bearer fixture'},body:JSON.stringify({approved:true,query:explicit,...(approvedScopes===undefined?{}:{approvedScopes})})}));
+   expect((await postConsent()).status).toBe(400);
+   expect(issueDirectoryCode).not.toHaveBeenCalled();
+   expect((await postConsent(['classrooms:read','assessments:read'])).status).toBe(200);
+   expect(issueDirectoryCode).toHaveBeenCalledWith(grant.user,expect.objectContaining({scope:'classrooms:read assessments:read'}),resource,expect.any(Array),issuer);
+   expect((await postConsent(expected.split(' '))).status).toBe(200);
+   expect(issueDirectoryCode).toHaveBeenLastCalledWith(grant.user,expect.objectContaining({scope:expected}),resource,expect.any(Array),issuer);
+ });
  it('rejects client secrets, duplicate request keys and unsupported grants',async()=>{
    const form='grant_type=authorization_code&client_id=neuroclass-claude&redirect_uri='+encodeURIComponent(query.redirect_uri)+'&code=fixture&code_verifier='+('a'.repeat(43));
    const mk=(body:string)=>new Request(issuer+'/api/mcp/oauth/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body});

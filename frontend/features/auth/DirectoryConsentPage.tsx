@@ -79,11 +79,12 @@ export default function DirectoryConsentPage(){
         <p>Signed in as <strong>{user.email}</strong>.</p>
         <h2 className="font-semibold">{client?.label ?? "AI client"} is requesting</h2>
         <ul className="list-disc space-y-2 pl-6">{scopes.filter(s=>!teacherScope(s)).map(s=><li key={s}>{descriptions[s]}</li>)}</ul>
-        {userRole==='teacher'&&scopes.some(teacherScope)&&<fieldset className="space-y-3 rounded-control border border-line p-3"><legend className="font-semibold">Optional teacher permissions</legend>{scopes.filter(teacherScope).map(s=><label key={s} className="flex gap-2 text-support"><input type="checkbox" checked={optional.includes(s)} onChange={e=>setOptional(prev=>e.target.checked?[...prev,s]:prev.filter(x=>x!==s))}/><span>{descriptions[s]}</span></label>)}</fieldset>}
+        {userRole==='teacher'&&scopes.some(teacherScope)&&<fieldset className="space-y-3 rounded-control border border-line p-3"><legend className="font-semibold">Optional teacher permissions (select to enable)</legend>{scopes.filter(teacherScope).map(s=><label key={s} className="flex gap-2 text-support"><input type="checkbox" checked={optional.includes(s)} onChange={e=>setOptional(prev=>e.target.checked?[...prev,s]:prev.filter(x=>x!==s))}/><span>{descriptions[s]}</span></label>)}</fieldset>}
+        {userRole==='teacher'&&!scopes.some(teacherScope)&&<InfoCard tone="info" title="Read-only request">This client asked for read-only access. To create tests and assignments, go back to the AI app and reconnect with teacher management permissions. No write access will be granted by this request.</InfoCard>}
         <p className="text-support text-ink-2">You can revoke access later. Only the requested read permissions and the options you select are granted. The AI cannot access other teachers’ classrooms or biometric data; review its proposed changes before approving them.</p>
         {userRole!=='teacher'&&scopes.some(s=>s==='drafts:write'||s.startsWith('teacher:'))&&<InfoCard tone="info" title="Teacher permission requested">Student accounts cannot grant teacher permissions. Only the requested read-only permissions are included when you allow this connection.</InfoCard>}
         {error&&<p role="alert" className="text-danger-ink">{error}</p>}
-        <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={busy} onClick={()=>void consent(false)}>Decline</Button><Button loading={busy} disabled={!userRole||approvedScopes.length===0} onClick={()=>void consent(true)}>Allow connection</Button></div>
+        <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={busy} onClick={()=>void consent(false)}>Decline</Button><Button loading={busy} disabled={!userRole||approvedScopes.length===0} onClick={()=>void consent(true)}>{approvedScopes.some(teacherScope)?'Allow selected teacher access':'Allow read-only access'}</Button></div>
       </div>}
     </div>
   </main>
