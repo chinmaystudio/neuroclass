@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { connectedPrompt, hasRequestedAccess, connectionPrompt, hasClassroomGrant, permissionScopes, validListing } from '../frontend/features/integrations/connectorState';
+import { guidedSetupPrompt, connectedPrompt, hasRequestedAccess, connectionPrompt, hasClassroomGrant, permissionScopes, validListing } from '../frontend/features/integrations/connectorState';
 
 test('classroom verification requires an unexpired grant for the selected client', () => {
   const grant = { client_id: 'neuroclass-chatgpt', scopes: ['classrooms:read'], expires_at: '2030-01-01T00:00:00Z' };
@@ -55,4 +55,23 @@ test('connected chats skip setup only when a single grant covers the request', (
   assert.equal(hasRequestedAccess([read], client_id, permissionScopes('read'), Date.parse(expires_at)), false);
   assert.equal(connectedPrompt().includes('list_classrooms'), true);
   assert.equal(connectedPrompt().includes('https://'), false);
+});
+
+test('guided setup stays on the selected provider and restricts consent', () => {
+  for (const app of ['ChatGPT', 'Claude'] as const) {
+    for (const mode of ['read', 'manage', 'records'] as const) {
+      const prompt = guidedSetupPrompt(app, mode);
+      assert.ok(prompt.includes('Request only ' + permissionScopes(mode).join(' ') + '.'));
+      assert.ok(prompt.includes('https://neuroclass-swart.vercel.app/api/mcp/directory'));
+      assert.ok(prompt.includes('Leave risk acknowledgments, login and approval to me'));
+      assert.ok(prompt.includes('list_classrooms'));
+      assert.equal(prompt.includes('teacher:manage'), mode !== 'read');
+      assert.equal(prompt.includes('teacher:records'), mode === 'records');
+      assert.equal(prompt.includes('neuroclass-chatgpt'), app === 'ChatGPT');
+      assert.equal(prompt.includes('neuroclass-claude'), app === 'Claude');
+      assert.equal(prompt.includes('chatgpt.com/plugins'), app === 'ChatGPT');
+      assert.equal(prompt.includes('claude.ai/customize/connectors'), app === 'Claude');
+      assert.doesNotMatch(prompt, /nc_live_|Bearer |\.zip|offline/i);
+    }
+  }
 });

@@ -46,3 +46,22 @@ export function hasRequestedAccess(grants: Grant[], clientId: string, requested:
 export function connectedPrompt() {
   return 'Use my existing NeuroClass connector. Call list_classrooms and show only the classroom names. If the tool is missing, ask me to enable NeuroClass in this workspace. Do not request credentials, open unrelated tools, make changes, or guess results.';
 }
+
+// Browser help is a separate, explicit choice. Never append copied classroom
+// data or accept a server address from a query string in a setup instruction.
+export function guidedSetupPrompt(provider: 'ChatGPT' | 'Claude', mode: 'read' | 'manage' | 'records') {
+  const chatGPT = provider === 'ChatGPT';
+  const settings = chatGPT ? 'https://chatgpt.com/plugins' : 'https://claude.ai/customize/connectors';
+  const client = chatGPT ? 'neuroclass-chatgpt' : 'neuroclass-claude';
+  return [
+    'Connect NeuroClass in ' + provider + ' for free. Use the existing list_classrooms tool first if available.',
+    'Otherwise use native remote MCP setup. If needed I authorize only the in-app browser on ' + settings + ' and the resulting NeuroClass OAuth pages. No desktop, terminal, files, GitHub, billing or publishing.',
+    'Use only https://neuroclass-swart.vercel.app/api/mcp/directory with Streamable HTTP, OAuth PKCE S256, automatic registration (DCR), no secret. Only if required use public ID ' + client + '.',
+    'Reuse a matching web connector. ' + (chatGPT
+      ? 'If absent or desktop only, choose Add → Add custom MCP server, name it NeuroClass Web and fill Server URL. In Advanced OAuth settings select DCR and review Default scopes.'
+      : 'If absent, choose Add custom connector, enter the server URL and select OAuth with automatic registration.'),
+    'Request only ' + permissionScopes(mode).join(' ') + '. Deselect extra scopes. Stop if broader access is required.',
+    'Leave risk acknowledgments, login and approval to me. Never ask for credentials in chat. Finish installing only this private connector once I approve.',
+    'Call list_classrooms and show only names. Make no classroom changes. Never claim success without a tool result. If blocked give one exact next step. Do not retry in a loop.',
+  ].join(' ');
+}

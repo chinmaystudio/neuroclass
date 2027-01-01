@@ -4,7 +4,7 @@ import { api } from '../lms/api';
 import { getApiUrl } from '../../config/apiConfig';
 import { useAuth } from '../../context/AuthContext';
 import { Card, Button, useConfirm, useToast } from '../../components/ui';
-import { connectedPrompt, connectionPrompt, hasRequestedAccess, hasClassroomGrant, permissionScopes, validListing } from './connectorState';
+import { guidedSetupPrompt, connectedPrompt, connectionPrompt, hasRequestedAccess, hasClassroomGrant, permissionScopes, validListing } from './connectorState';
 
 type Connection = { id: string; client_id: string; scopes: string[]; expires_at: string };
 type Client = { client_id: string; scopes: string[] };
@@ -130,6 +130,8 @@ export function ClaudeOAuthSetup() {
   const hasAccess = status === 'ready' && hasRequestedAccess(current, selected, scopes);
   const prompt = hasAccess && !share ? connectedPrompt() : connectionPrompt(endpoint, scopes, names, listing);
   const canSetUp = !!providers?.some(p => p.client_id === selected);
+  const guide = endpoint === PRODUCTION && canSetUp && !share && !hasAccess && !(isChatGPT && listing)
+    ? guidedSetupPrompt(isChatGPT ? 'ChatGPT' : 'Claude', mode) : null;
   const directory = isChatGPT ? listing : null;
   const quickSetup = async () => {
     if (!client || !canSetUp) return;
@@ -164,6 +166,7 @@ export function ClaudeOAuthSetup() {
     </div>
     <p className="mt-3 text-support text-ink-2">
       {hasAccess ? 'Access approved in NeuroClass. Paste the prompt in a chat with NeuroClass enabled.' :
+        guide ? 'Paste the guided prompt in ' + client?.name + ' to let it fill in its connector settings using its in-app browser, if supported. You review warnings, sign in and approve access yourself.' :
         'Paste the prompt in your AI chat. If the app asks you to add NeuroClass, use the setup option below.'}
     </p>
     {canManage && <label className="mt-4 flex flex-wrap items-center gap-2 text-support">
@@ -191,22 +194,29 @@ export function ClaudeOAuthSetup() {
           </ul>{!names.length && <p>No classrooms found.</p>}</>}
     </div>}
     <div className="mt-4 flex flex-wrap items-center gap-3">
-      <Button disabled={share && names === null} onClick={() => void copy(prompt)}>Copy prompt</Button>
+      {guide && <Button onClick={() => void copy(guide)}>Copy guided setup prompt</Button>}
+      <Button variant={guide ? 'outline' : 'primary'} disabled={share && names === null} onClick={() => void copy(prompt)}>
+        {guide ? 'Copy without browser access' : 'Copy prompt'}
+      </Button>
       {client && <a href={isChatGPT ? 'https://chatgpt.com/' : 'https://claude.ai/new'} target="_blank" rel="noopener noreferrer" className="text-primary underline text-support">Open {client.name}</a>}
     </div>
+    {guide && <details className="mt-3 text-support">
+      <summary className="cursor-pointer">Preview guided setup prompt</summary>
+      <p className="mt-2 select-all break-words text-ink-2">{guide}</p>
+    </details>}
     <details className="mt-3 text-support">
-      <summary className="cursor-pointer">Preview prompt</summary>
+      <summary className="cursor-pointer">{guide ? 'Preview prompt without browser access' : 'Preview prompt'}</summary>
       <p className="mt-2 select-all break-words text-ink-2">{prompt}</p>
     </details>
     {providers && !providers.length && <p className="mt-3 text-support" role="status">
       Live setup could not be verified. <Button variant="outline" size="sm" onClick={() => setRetry(n => n + 1)}>Retry</Button>
     </p>}
     {providers && providers.length > 0 && !canSetUp && <p className="mt-3 text-support" role="alert">{client?.name} is disabled on this server.</p>}
-    {client && canSetUp && <details key={selected + String(hasAccess)} open={!hasAccess} className="mt-4 text-support">
-      <summary className="cursor-pointer font-medium">{hasAccess ? 'Set up another workspace' : 'First time using ' + client.name + '?'}</summary>
+    {client && canSetUp && <details key={selected + String(hasAccess)} open={!hasAccess && !guide} className="mt-4 text-support">
+      <summary className="cursor-pointer font-medium">{hasAccess ? 'Set up another workspace' : 'Set up ' + client.name + ' manually'}</summary>
       <p className="my-2 text-ink-2">
         {directory ? 'Open the listing, install NeuroClass and approve access.' :
-          isChatGPT ? 'Choose + → Add custom MCP server if available. Paste the copied URL and choose OAuth. Your workspace may limit this option.' :
+          isChatGPT ? 'Choose + → Add custom MCP server and name it NeuroClass Web. Paste the URL and select OAuth. Under Advanced OAuth settings choose automatic registration (DCR) and keep only the permissions below. Review the warning, create the plugin and install it.' :
           'Choose Add custom connector, paste the copied URL and continue with OAuth. Claude Free allows one custom connector.'}
         {' '}Return here after approval.
       </p>
