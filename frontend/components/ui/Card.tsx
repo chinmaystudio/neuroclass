@@ -127,12 +127,12 @@ export const ClassroomCard: React.FC<ClassroomCardProps> = ({ name, subject, cod
       <div className="flex flex-1 flex-col gap-2 px-4 py-3">
         {upcoming ? <div className="text-support text-ink-2">{upcoming}</div> : <p className="text-support text-ink-3">No upcoming work</p>}
       </div>
-      <div className="relative z-10 flex items-center justify-between gap-2 border-t border-line-2 px-4 py-2.5">
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-t border-line-2 px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-3">
           {typeof studentCount === 'number' && <Meta icon={<IconUsers size={16} />}>{studentCount} {studentCount === 1 ? 'student' : 'students'}</Meta>}
           {code && <Meta>Code <span className="font-mono font-medium text-ink">{code}</span></Meta>}
         </div>
-        {actions && <div className="flex items-center gap-1">{actions}</div>}
+        {actions && <div className="flex flex-wrap items-center gap-1">{actions}</div>}
       </div>
     </Card>
   );

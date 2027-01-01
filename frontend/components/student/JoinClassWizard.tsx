@@ -9,12 +9,13 @@ interface JoinClassWizardProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  initialCode?: string;
 }
 
-export const JoinClassWizard: React.FC<JoinClassWizardProps> = ({ isOpen, onClose, onSuccess }) => {
+export const JoinClassWizard: React.FC<JoinClassWizardProps> = ({ isOpen, onClose, onSuccess, initialCode = '' }) => {
   const { user } = useAuth();
   const [step, setStep] = useState(1);
-  const [joinCode, setJoinCode] = useState('');
+  const [joinCode, setJoinCode] = useState(initialCode);
   
 
   // Registration Data
@@ -202,9 +203,10 @@ export const JoinClassWizard: React.FC<JoinClassWizardProps> = ({ isOpen, onClos
             <motion.div key="step1" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}>
               <div className="space-y-6">
                 <div>
-                  <label className="text-meta font-bold text-ink-2">Classroom Code</label>
+                  <label htmlFor="classroom-join-code" className="text-meta font-bold text-ink-2">Classroom Code</label>
                   <input 
                     autoFocus
+                    id="classroom-join-code"
                     type="text" 
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}

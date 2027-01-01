@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Copy, ShieldCheck, Users } from '../ui/icons-compat';
+import { ClassroomInviteShare } from './ClassroomInviteShare';
 import { Avatar, Breadcrumbs, Button, buttonClasses, Card, CardFooter, CardHeader, ClassroomBanner, DataTable, EmptyState, ErrorState, Meta, SearchInput, Skeleton, SkeletonText, StatusBadge, TabPanel, Tabs, useToast } from '../ui';
 import { PageBody } from '../../features/shell/RoleShell';
 import { supabase } from '../../database/supabase';
@@ -87,7 +88,7 @@ export const ClassroomDetail: React.FC<ClassroomDetailProps> = ({ classroomId, o
             <Meta icon={<ShieldCheck size={16} />}>{biometricReady} with Face ID</Meta>
             <Meta>Class code <span className="font-mono font-semibold text-ink">{classroom.code}</span></Meta>
           </div>
-          <Button variant="outline" size="sm" iconLeft={<Copy size={16} />} onClick={copyCode}>Copy class code</Button>
+          <div className="flex flex-wrap items-center gap-2"><Button variant="outline" size="sm" iconLeft={<Copy size={16} />} onClick={copyCode}>Copy class code</Button><ClassroomInviteShare code={classroom.code} name={classroom.name} /></div>
         </div>
       </Card>
 

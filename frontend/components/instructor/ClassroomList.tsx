@@ -3,6 +3,8 @@ import { supabase } from '../../database/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { Button, ClassroomCard, Dropdown, EmptyState, Field, IconButton, IconMore, IconPlus, Input, Modal, PageHeader, SearchInput, SkeletonCard, StatusBadge, useConfirm, useToast } from '../ui';
 import { PageBody } from '../../features/shell/RoleShell';
+import { ClassroomInviteShare } from './ClassroomInviteShare';
+import { Copy } from '../ui/icons-compat';
 
 export const ClassroomList: React.FC<{ onSelect: (id: string) => void; embedded?: boolean }> = ({ onSelect, embedded }) => {
   const [query, setQuery] = useState('');
@@ -180,7 +182,9 @@ export const ClassroomList: React.FC<{ onSelect: (id: string) => void; embedded?
                 studentCount={cls.students || 0}
                 onOpen={() => onSelect(cls.id)}
                 upcoming={cls.status && cls.status !== 'Active' ? <StatusBadge status={String(cls.status).toLowerCase()} label={cls.status} /> : undefined}
-                actions={
+                actions={<>
+                  <Button variant="outline" size="sm" iconLeft={<Copy size={16} />} aria-label={`Copy class code for ${cls.name}`} onClick={() => void navigator.clipboard?.writeText(cls.code).then(() => toast.success('Class code copied.'), () => toast.error('Could not copy the code.'))}>Copy code</Button>
+                  <ClassroomInviteShare code={cls.code} name={cls.name} />
                   <Dropdown
                     label={`Actions for ${cls.name}`}
                     items={[
@@ -190,7 +194,7 @@ export const ClassroomList: React.FC<{ onSelect: (id: string) => void; embedded?
                     ]}
                     trigger={(props) => <IconButton {...props} label={`More actions for ${cls.name}`} icon={<IconMore size={20} />} size="sm" />}
                   />
-                }
+                </>}
               />
             </li>
           ))}

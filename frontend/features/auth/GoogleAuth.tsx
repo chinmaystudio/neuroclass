@@ -1,5 +1,6 @@
 import React from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { INVITE_PATH, inviteCode, clearInvite, consumeInviteDestination } from '../classrooms/invite';
 import { useAuth } from '../../context/AuthContext';
 import { Button, buttonClasses, InfoCard, Modal, Spinner } from '../../components/ui';
 import { BookOpen, GraduationCap } from '../../components/ui/icons-compat';
@@ -47,7 +48,7 @@ export const AuthCallbackPage: React.FC = () => {
   }, []);
 
   React.useEffect(() => {
-    if (!oauthError && (!isDesktopCallback || desktopOutcome === 'received') && !loading && user && userRole) navigate(`/${userRole}`, { replace: true });
+    if (!oauthError && (!isDesktopCallback || desktopOutcome === 'received') && !loading && user && userRole) navigate(isDesktopCallback ? `/${userRole}` : consumeInviteDestination(userRole), { replace: true });
   }, [loading, user, userRole, navigate, oauthError, isDesktopCallback, desktopOutcome]);
 
   if ((isDesktopCallback && (!DESKTOP_OAUTH_RECEIVER_ENABLED || desktopOutcome === 'failed' || (timedOut && desktopOutcome !== 'received'))) || oauthError || (timedOut && !user)) {
@@ -82,6 +83,7 @@ export const AuthCallbackPage: React.FC = () => {
 export const RoleChooser: React.FC = () => {
   const { user, needsRole, chooseRole, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [busy, setBusy] = React.useState<'teacher' | 'student' | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [acceptedFor, setAcceptedFor] = React.useState<string | null>(null);
@@ -95,7 +97,8 @@ export const RoleChooser: React.FC = () => {
     setError(null);
     try {
       const stored = await chooseRole(role);
-      navigate(`/${stored}`, { replace: true });
+      if (location.pathname === INVITE_PATH && inviteCode(location.hash)) { clearInvite(); if (stored === 'teacher') navigate('/teacher', { replace: true }); }
+      else navigate(consumeInviteDestination(stored), { replace: true });
     } catch (e) {
       setError((e as Error).message || 'That didn’t work. Try again.');
     } finally {

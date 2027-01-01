@@ -6,6 +6,7 @@ import Navbar from './components/common/Navbar';
 import { Landing } from './features/landing/Landing';
 import { AuthCallbackPage, RoleChooser } from './features/auth/GoogleAuth';
 import { PasswordRecoveryPage } from './features/auth/PasswordRecoveryPage';
+import { INVITE_PATH, clearInvite, consumeInviteDestination, inviteCode } from './features/classrooms/invite';
 import { AboutPage, ContactPage, NotFoundPage, PrivacyPage, TermsPage } from './features/public/InfoPages';
 import { DownloadPage } from './features/public/DownloadPage';
 import { GuidePage, HelpIndexPage } from './features/public/HelpPages';
@@ -21,6 +22,7 @@ const InstructorDashboard = lazy(() => import('./components/instructor/Instructo
 const StudentDashboard = lazy(() => import('./components/student/StudentDashboard').then((m) => ({ default: m.StudentDashboard })));
 const AIModuleDashboard = lazy(() => import('./components/ai/AIModuleDashboard').then((m) => ({ default: m.AIModuleDashboard })));
 const DirectoryConsentPage = lazy(() => import('./features/auth/DirectoryConsentPage'));
+const ClassroomInvitePage = lazy(() => import('./features/classrooms/ClassroomInvitePage'));
 const UIKitShowcase = lazy(() => import('./features/ui-kit/UIKitShowcase'));
 const MobileAttendanceHandoff = lazy(() => import('./components/auth/MobileAttendanceHandoff').then((m) => ({ default: m.MobileAttendanceHandoff })));
 const MobileStudentAttendancePortal = lazy(() => import('./components/attendance/MobileAttendancePortals').then((m) => ({ default: m.MobileStudentAttendancePortal })));
@@ -39,16 +41,18 @@ const AppContent = () => {
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
   const [showAIModule, setShowAIModule] = useState(false);
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
 
   const openAuth = (mode: 'signin' | 'signup') => {
+    if (pathname !== INVITE_PATH) clearInvite();
     setAuthMode(mode);
     setIsAuthModalOpen(true);
   };
 
   const handleAuthSuccess = (role: 'teacher' | 'student') => {
     setIsAuthModalOpen(false);
-    navigate(`/${role}`);
+    if (pathname === INVITE_PATH && inviteCode(hash)) { if (role === 'teacher') clearInvite(); return; }
+    navigate(consumeInviteDestination(role));
   };
 
   return (
@@ -63,6 +67,7 @@ const AppContent = () => {
         <Routes>
           <Route path="/" element={<Home onLaunchAuth={openAuth} />} />
           <Route path="/auth/callback" element={<AuthCallbackPage />} />
+          <Route path={INVITE_PATH} element={<ClassroomInvitePage onLaunchAuth={openAuth} />} />
           <Route path="/connect/neuroclass" element={<DirectoryConsentPage />} />
           <Route path="/help" element={<HelpIndexPage />} />
           <Route path="/help/:slug" element={<GuidePage />} />
@@ -123,7 +128,7 @@ const AppContent = () => {
       {/* Note: In AuthModal we might want to respect the 'authMode' passed from App.tsx */}
       <AuthModal 
         isOpen={isAuthModalOpen} 
-        onClose={() => setIsAuthModalOpen(false)} 
+        onClose={() => { setIsAuthModalOpen(false); if (pathname === INVITE_PATH) clearInvite(); }}
         onSelectRole={handleAuthSuccess}
         initialMode={authMode}
       />
