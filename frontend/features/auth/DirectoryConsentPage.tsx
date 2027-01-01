@@ -5,6 +5,9 @@ import { usePageMeta } from '../public/usePageMeta';
 import { api } from '../lms/api';
 import { getApiUrl } from '../../config/apiConfig';
 const CLIENTS: Record<string,{label:string;callback:string}>={ 'neuroclass-claude':{label:'Claude',callback:'https://claude.ai/api/mcp/auth_callback'}, 'neuroclass-chatgpt':{label:'ChatGPT',callback:'https://chatgpt.com/connector_platform_oauth_redirect'} };
+// Pinned provider identities use the same trusted callbacks as public registration.
+CLIENTS['https://claude.ai/oauth/mcp-oauth-client-metadata'] = CLIENTS['neuroclass-claude'];
+CLIENTS['https://chatgpt.com/oauth/client.json'] = CLIENTS['neuroclass-chatgpt'];
 const descriptions:Record<string,string>={
   'classrooms:read':'See classroom names and subjects you can access (no rosters or join codes).',
   'assessments:read':'See test and assignment titles, schedules and statuses (no marks, answers or submissions).',

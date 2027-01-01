@@ -261,12 +261,11 @@ export const GUIDES: Guide[] = [
         ],
       },
       {
-        heading: 'Connect once in your AI app',
+        heading: 'Copy one prompt',
         steps: [
-          'Open Integrations in NeuroClass. Choose ChatGPT or Claude and review the permissions. Start with read access to list classrooms.',
-          'In ChatGPT, enable NeuroClass if your workspace already has it. Otherwise, use Add ZIP file under Plugins if available, or add the custom MCP server using the URL in Integrations. In Claude, open Connectors and add the remote server. Your account or administrator may restrict these options.',
-          'Sign in on NeuroClass and approve the requested permissions. Return to Integrations to check the authorization. An authorization can exist in another workspace, so also enable NeuroClass in the chat where you want to use it.',
-          'Ask the connected app to list your classroom names. If the tool is missing, check the selected workspace and plugin. A prompt alone cannot install it. Never paste passwords or personal tokens into chat.',
+          'Open Connect AI in NeuroClass, choose Copy prompt and paste it into Claude or ChatGPT. Approve access on NeuroClass when asked.',
+          'If your chat cannot add a connector, open the server URL section in NeuroClass. Copy the URL into the AI app’s custom connector settings once and choose OAuth. Workspace restrictions may apply.',
+          'Teachers can optionally include classroom names in the prompt. Review the names before pasting. This shares a copy with the chat and does not give it access to your account.',
         ],
       },
       {

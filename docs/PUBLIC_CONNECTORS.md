@@ -1,6 +1,10 @@
 # NeuroClass remote plugin
 
-The ChatGPT directory submission and the hosted MCP service are separate. No public listing is assumed. Users with an existing installation should enable it in the correct workspace. Otherwise, offer the ZIP import or custom server settings only where the client permits them. An OAuth grant does not prove the selected chat can call a tool.
+The ChatGPT directory submission and the hosted MCP service are separate. No public listing is assumed. Teachers use **Copy prompt** in Integrations. The prompt first tries an existing connection, then requests native setup where supported. Some hosts still require adding the URL once in connector settings. ZIP files are publisher artifacts and are not a teacher setup step. An OAuth grant does not prove the selected chat can call a tool.
+
+The optional offline list is opt-in and restricted to the signed-in teacher’s classroom names. It is shown before copying and included as a JSON array, without IDs, codes or roster data. Pasting it shares those names even if live connection succeeds. Never embed personal tokens, cookies, login links or access codes.
+
+OAuth policy pins the published identifiers for Claude and ChatGPT with the same strict callback URLs as their registered clients. No user-supplied metadata URL is fetched. Store the exact client ID for exchange and refresh, and group it by provider only when rendering grants. The existing flags still apply. Claude’s optional JWT bearer grant is excluded from registration. Only the authorization code and refresh flows are supported.
 
 ## Owner release checklist
 

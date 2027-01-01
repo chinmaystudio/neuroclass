@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hasClassroomGrant, permissionScopes, validListing } from '../frontend/features/integrations/connectorState';
+import { connectionPrompt, hasClassroomGrant, permissionScopes, validListing } from '../frontend/features/integrations/connectorState';
 
 test('classroom verification requires an unexpired grant for the selected client', () => {
   const grant = { client_id: 'neuroclass-chatgpt', scopes: ['classrooms:read'], expires_at: '2030-01-01T00:00:00Z' };
@@ -25,4 +25,21 @@ test('only accept an explicit ChatGPT listing URL', () => {
   for (const url of [undefined, 'https://chatgpt.com/plugins', 'https://chatgpt.com.example.org/plugins/x', 'https://chatgpt.com/plugins/../x', 'javascript:alert(1)']) {
     assert.equal(validListing(url), null);
   }
+});
+
+test('the default prompt is portable and carries no credentials or grade request', () => {
+  const endpoint = 'https://fixture.invalid/api/mcp/directory';
+  const prompt = connectionPrompt(endpoint, permissionScopes('read'));
+  for (const part of [endpoint, 'automatic registration','list_classrooms', 'neuroclass-claude', 'neuroclass-chatgpt']) {
+    assert.equal(prompt.includes(part), true);
+  }
+  assert.equal(/teacher:|nc_live_|nc_access_|Bearer |\.zip|offline/i.test(prompt), false);
+});
+
+test('the optional offline fallback is a labeled JSON list, never an authorization', () => {
+  const names = ['Class A', 'SQL "Basics"\nLab'];
+  const prompt = connectionPrompt('https://fixture.invalid/api/mcp/directory', permissionScopes('read'), names);
+  assert.equal(prompt.includes('Copied classroom names (offline)'), true);
+  assert.equal(prompt.endsWith(JSON.stringify(names)), true);
+  assert.equal(connectionPrompt('https://fixture.invalid/api/mcp/directory',permissionScopes('read')).includes(names[0]), false);
 });

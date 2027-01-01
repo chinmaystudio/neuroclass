@@ -16,7 +16,12 @@ export function registerConnector(input: unknown, clients: readonly DirectoryCli
   if (!client) return invalid('invalid_redirect_uri');
   if (m.token_endpoint_auth_method !== undefined && m.token_endpoint_auth_method !== 'none') return invalid('invalid_client_metadata');
   if (['client_secret', 'jwks', 'jwks_uri', 'software_statement', 'request_uris'].some(k => Object.prototype.hasOwnProperty.call(m, k))) return invalid('invalid_client_metadata');
-  const grants = m.grant_types === undefined ? ['authorization_code','refresh_token'] : m.grant_types;
+  const requested = m.grant_types === undefined ? ['authorization_code','refresh_token'] : m.grant_types;
+  // Claude may advertise its optional JWT bearer grant alongside PKCE. Do
+  // not issue that grant or echo support for it. Require authorization_code.
+  const grants = Array.isArray(requested) && client.id === 'neuroclass-claude'
+    ? requested.filter(type => type !== 'urn:ietf:params:oauth:grant-type:jwt-bearer')
+    : requested;
   const responses = m.response_types === undefined ? ['code'] : m.response_types;
   if (!Array.isArray(grants) || !grants.includes('authorization_code') ||
       grants.some(g => g !== 'authorization_code' && g !== 'refresh_token') ||
@@ -56,12 +61,13 @@ export function extraClients(raw: string | undefined, reserved: readonly Directo
 }
 
 export function setupPrompt(url: string, clients: readonly DirectoryClient[], scopes: readonly string[] = READ_SCOPES) {
-  const names = clients.filter(c => scopes.every(s => c.scopes.some(item => item === s)))
-    .map(c => c.label).join(', ');
+  const ids = clients.filter(c => scopes.every(s => c.scopes.some(item => item === s)))
+    .map(c => c.label + ' ' + c.id).join(', ');
   return [
-    'Use the existing NeuroClass connection in this chat. Call list_classrooms and show only classroom names.',
-    'If the tool is missing, stop. Enable NeuroClass in this workspace or open NeuroClass → Integrations for one-time setup (' + names + ').',
-    'Do not make changes, retry, access my computer, terminal or GitHub, or use unrelated tools. Never ask for credentials in chat.',
-    'Connection reference only: ' + url + ' · ' + scopes.join(' ') + '.'
+    'Connect NeuroClass using this app’s existing connector or its native Add MCP action if available.',
+    'Use ' + url + ' (Streamable HTTP, OAuth with PKCE S256, automatic registration, no secret).',
+    'Only if needed, use your own public client ID: ' + ids + '. Request only ' + scopes.join(' ') + '.',
+    'Let me approve in NeuroClass. Call list_classrooms and show only names. Never ask for credentials or use my computer, terminal or GitHub.',
+    'If setup is unavailable, give one link to your connector settings and the server URL. Do not retry or claim a connection without a tool result.'
   ].join(' ');
 }

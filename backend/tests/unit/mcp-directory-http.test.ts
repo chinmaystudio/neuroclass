@@ -95,6 +95,11 @@ describe('disabled by default and Claude OAuth HTTP endpoints',()=>{
      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)
    }));
    const valid={redirect_uris:[query.redirect_uri],token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token']};
+   const jwt = 'urn:ietf:params:oauth:grant-type:jwt-bearer';
+   const claude = await post({...valid,grant_types:[...valid.grant_types,jwt]});
+   expect(claude.status).toBe(201);
+   expect((await claude.json()).grant_types).toEqual(valid.grant_types);
+   expect((await post({...valid,grant_types:[jwt]})).status).toBe(400);
    const accepted=await post({...valid,client_name:'Untrusted name'});
    expect(accepted.status).toBe(201);
    const result=await accepted.json();
@@ -124,12 +129,13 @@ describe('disabled by default and Claude OAuth HTTP endpoints',()=>{
    expect(beginAuthorization(mk(uri,'teacher:manage')).status).toBe(400);
    expect(beginAuthorization(mk(uri,'unrecognized')).status).toBe(400);
  });
- it('directs missing tools to setup without launching another registration attempt',async()=>{
+ it('supports a single native setup prompt without credentials',async()=>{
    const info=await connectionManifest().json();
    expect(info.setup_prompt).toContain(resource);
    expect(info.setup_prompt).toContain('list_classrooms');
-   expect(info.setup_prompt).toContain('Integrations');
-   expect(info.setup_prompt).not.toMatch(/try automatic registration|open the NeuroClass approval/i);
+   expect(info.setup_prompt).toContain('automatic registration');
+   expect(info.setup_prompt).toContain('native Add MCP');
+   expect(info.setup_prompt).not.toMatch(/\.zip|client_secret/i);
    expect(info.setup_prompt).not.toContain('teacher:');
    expect(info.setup_prompt).not.toMatch(/nc_(live|code|access|refresh)_/);
  });
@@ -178,4 +184,40 @@ describe('disabled by default and Claude OAuth HTTP endpoints',()=>{
    const stopped=await directoryMcp(new Request(resource,{method:'POST',headers:{authorization:'Bearer fixture'}}));
    expect(stopped.status).toBe(401);
  });
+});
+
+describe('published client IDs', () => {
+  const claude = 'https://claude.ai/oauth/mcp-oauth-client-metadata';
+  const chatgpt = 'https://chatgpt.com/oauth/client.json';
+  const callback = 'https://chatgpt.com/connector_platform_oauth_redirect';
+  const start = (client_id:string, redirect_uri:string, target=resource) =>
+    beginAuthorization(new Request(issuer+'/api/mcp/oauth/authorize?'+new URLSearchParams({
+      ...query,client_id,redirect_uri,resource:target,
+    })));
+  it('preserves the exact published identity, client flag, PKCE and redirect policy', async () => {
+    vi.stubEnv('NEUROCLASS_DIRECTORY_CHATGPT_ENABLED','false');
+    expect((await authorizationMetadata().json()).client_id_metadata_document_supported).toBe(true);
+    const approved=start(claude,query.redirect_uri);
+    expect(approved.status).toBe(303);
+    expect(new URL(approved.headers.get('location')!).searchParams.get('client_id')).toBe(claude);
+    expect(start(claude+'?other=1',query.redirect_uri).status).toBe(400);
+    expect(start(claude,callback).status).toBe(400);
+    expect(start(chatgpt,callback).status).toBe(400);
+    vi.stubEnv('NEUROCLASS_DIRECTORY_CHATGPT_ENABLED','true');
+    expect(start(chatgpt,callback).status).toBe(303);
+    expect(start(chatgpt,callback,'').status).toBe(400);
+    expect(start(chatgpt,query.redirect_uri).status).toBe(400);
+  });
+  it('passes the unmodified published identity into the exchange and resolves tools',async()=>{
+    const form=new URLSearchParams({grant_type:'authorization_code',client_id:claude,
+      redirect_uri:query.redirect_uri,resource,code:'fixture',code_verifier:'a'.repeat(43)});
+    const exchanged=await exchangeToken(new Request(issuer+'/api/mcp/oauth/token',{method:'POST',body:form}));
+    expect(exchanged.status).toBe(200);
+    expect(exchangeDirectoryCode.mock.calls.at(-1)?.[0].client_id).toBe(claude);
+    resolveDirectoryGrant.mockResolvedValueOnce({...grant,clientId:claude});
+    const response=await directoryMcp(new Request(resource,{method:'POST',
+      headers:{'Content-Type':'application/json',authorization:'Bearer fixture'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})}));
+    expect((await response.json()).result.tools.map((t:{name:string})=>t.name)).toContain('list_classrooms');
+  });
 });

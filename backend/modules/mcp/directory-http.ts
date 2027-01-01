@@ -33,14 +33,31 @@ function params(input:URLSearchParams) {
   return result;
 }
 function eligibleClients(){const clients=[CLAUDE_CLIENT,...(process.env.NEUROCLASS_DIRECTORY_CHATGPT_ENABLED==='true'?[CHATGPT_CLIENT]:[]), ...extraClients(process.env.NEUROCLASS_DIRECTORY_EXTRA_CLIENTS,[CLAUDE_CLIENT,CHATGPT_CLIENT])];return clients.map(client=>({...client,scopes:client.scopes.filter(scope=>scope==='drafts:write'?process.env.NEUROCLASS_DIRECTORY_DRAFTS_ENABLED==='true':scope.startsWith('teacher:')?process.env.NEUROCLASS_DIRECTORY_TEACHER_ENABLED==='true':true)}))}
+// Pin the two published client identities and exact callback pairs.
+// Do not fetch arbitrary URLs from client_id. Keep the original identifier
+// throughout the grant, token exchange and refresh to prevent client mix-ups.
+const CLAUDE_PUBLISHED = 'https://claude.ai/oauth/mcp-oauth-client-metadata';
+const CHATGPT_PUBLISHED = 'https://chatgpt.com/oauth/client.json';
+function oauthClients() {
+  const clients = eligibleClients();
+  const published = clients.flatMap(client => {
+    const id = client.id === CLAUDE_CLIENT.id ? CLAUDE_PUBLISHED :
+      client.id === CHATGPT_CLIENT.id ? CHATGPT_PUBLISHED : null;
+    return id ? [{ ...client, id }] : [];
+  });
+  return [...clients, ...published];
+}
+function displayClient(id:string) {
+  return id === CLAUDE_PUBLISHED ? CLAUDE_CLIENT.id : id === CHATGPT_PUBLISHED ? CHATGPT_CLIENT.id : id;
+}
 function validatedQuery(input:unknown,resource:string):DirectoryAuthorization{
   const q=z.record(z.string()).parse(input);
   // A ChatGPT login hint is never proof of identity and should not be forwarded.
   if(q.login_hint!==undefined){if(q.login_hint.length>320)throw Error('Invalid login hint');delete q.login_hint;}
   if(q.response_mode==='query')delete q.response_mode;
   if(q.scope==='')delete q.scope;
-  if(q.client_id===CHATGPT_CLIENT.id&&!q.resource)throw Error('Resource indicator required.');
-  return authorizeDirectoryQuery({...q,resource:q.resource??resource,scope:q.scope??READ_SCOPES.join(' ')},eligibleClients(),resource);
+  if(displayClient(q.client_id)===CHATGPT_CLIENT.id&&!q.resource)throw Error('Resource indicator required.');
+  return authorizeDirectoryQuery({...q,resource:q.resource??resource,scope:q.scope??READ_SCOPES.join(' ')},oauthClients(),resource);
 }
 function canonicalQuery(a:DirectoryAuthorization) {
   return {client_id:a.clientId,redirect_uri:a.redirectUri,resource:a.resource,state:a.state,code_challenge:a.codeChallenge,code_challenge_method:'S256',response_type:'code',scope:a.scopes.join(' ')};
@@ -64,7 +81,7 @@ export function registerClient(request: Request) {
 
 export function authorizationMetadata(){
   const c=config();if(!c)return disabled();
-  return jsonResponse({issuer:c.issuer,registration_endpoint:c.issuer+'/api/mcp/oauth/register',authorization_endpoint:c.authorization,token_endpoint:c.token,response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],code_challenge_methods_supported:['S256'],token_endpoint_auth_methods_supported:['none'],authorization_response_iss_parameter_supported:true,scopes_supported:eligibleClients()[0].scopes});
+  return jsonResponse({issuer:c.issuer,client_id_metadata_document_supported:true,registration_endpoint:c.issuer+'/api/mcp/oauth/register',authorization_endpoint:c.authorization,token_endpoint:c.token,response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],code_challenge_methods_supported:['S256'],token_endpoint_auth_methods_supported:['none'],authorization_response_iss_parameter_supported:true,scopes_supported:eligibleClients()[0].scopes});
 }
 export function resourceMetadata(request?:Request){
   const c=config();if(!c)return disabled();
@@ -112,7 +129,7 @@ async function consentBounded(request:Request){
     }
     if(approvedScopes&&(new Set(approvedScopes).size!==approvedScopes.length||approvedScopes.some(scope=>!a.scopes.includes(scope))))throw new ApiError(400,'Approved permissions must be a subset of the requested scopes.','invalid_scope');
     const chosen=approvedScopes?{...a,scopes:approvedScopes}:a;
-    return jsonResponse({redirect:await mcpPhase('consent',MCP_BUDGETS.toolMs,()=>issueDirectoryCode(user,canonicalQuery(chosen),c.resource,eligibleClients(),c.issuer))},200,cors);
+    return jsonResponse({redirect:await mcpPhase('consent',MCP_BUDGETS.toolMs,()=>issueDirectoryCode(user,canonicalQuery(chosen),c.resource,oauthClients(),c.issuer))},200,cors);
   }catch(e){const res=error(e);for(const [k,v] of Object.entries(cors))if(v)res.headers.set(k,v);return res}
 }
 async function boundedForm(request:Request){
@@ -129,14 +146,14 @@ async function exchangeTokenBounded(request:Request){
     rateLimit('directory-token',180,60_000);
     if(request.headers.has('authorization'))throw new ApiError(400,'This public OAuth client uses PKCE, not client credentials.','invalid_client');
     const raw=await mcpPhase('body',MCP_BUDGETS.bodyMs,()=>boundedForm(request));
-    if(raw.client_id===CHATGPT_CLIENT.id&&!raw.resource)return jsonResponse({error:'invalid_target'},400);
+    if(displayClient(raw.client_id)===CHATGPT_CLIENT.id&&!raw.resource)return jsonResponse({error:'invalid_target'},400);
     if(raw.grant_type==='authorization_code'){
       const input=z.object({grant_type:z.literal('authorization_code'),client_id:z.string(),redirect_uri:z.string(),code:z.string(),code_verifier:z.string(),resource:z.string().optional()}).strict().parse(raw);
-      return jsonResponse(await mcpPhase('token',MCP_BUDGETS.toolMs,()=>exchangeDirectoryCode({client_id:input.client_id!,redirect_uri:input.redirect_uri!,code:input.code!,code_verifier:input.code_verifier!,resource:input.resource??c.resource},c.resource,eligibleClients())));
+      return jsonResponse(await mcpPhase('token',MCP_BUDGETS.toolMs,()=>exchangeDirectoryCode({client_id:input.client_id!,redirect_uri:input.redirect_uri!,code:input.code!,code_verifier:input.code_verifier!,resource:input.resource??c.resource},c.resource,oauthClients())));
     }
     if(raw.grant_type==='refresh_token'){
       const input=z.object({grant_type:z.literal('refresh_token'),client_id:z.string(),refresh_token:z.string(),resource:z.string().optional()}).strict().parse(raw);
-      return jsonResponse(await mcpPhase('token',MCP_BUDGETS.toolMs,()=>refreshDirectoryAccess({client_id:input.client_id!,refresh_token:input.refresh_token!,resource:input.resource??c.resource},c.resource,eligibleClients())));
+      return jsonResponse(await mcpPhase('token',MCP_BUDGETS.toolMs,()=>refreshDirectoryAccess({client_id:input.client_id!,refresh_token:input.refresh_token!,resource:input.resource??c.resource},c.resource,oauthClients())));
     }
     return jsonResponse({error:'unsupported_grant_type'},400);
   }catch(e){return error(e)}
@@ -154,10 +171,11 @@ async function connectionsBounded(request:Request){
       const clients=eligibleClients();
       // Keep disabled grants visible for revocation, but never advertise disabled permissions.
       const connections=(data??[]).map(row=>{
-        const policy=clients.find(client=>client.id===row.client_id);
+        const client_id=displayClient(row.client_id);
+        const policy=clients.find(client=>client.id===client_id);
         const scopes=policy && Array.isArray(row.scopes)
           ? policy.scopes.filter(scope=>row.scopes.includes(scope)) : [];
-        return {...row,scopes};
+        return {...row,client_id,scopes};
       });
       return jsonResponse({connections},200,cors);
     }
@@ -174,7 +192,7 @@ async function directoryMcpBounded(request:Request){
   const bearer=/^Bearer (\S+)$/i.exec(request.headers.get('authorization')??'')?.[1];
   let resolved;
   try{resolved=bearer?await mcpPhase('authentication',MCP_BUDGETS.authMs,()=>resolveDirectoryGrant(bearer,c.resource)):null}catch{return jsonResponse({error:'temporarily_unavailable'},503,{...cors,'Retry-After':'5'})}
-  const policy = resolved && eligibleClients().find(client => client.id === resolved.clientId);
+  const policy = resolved && oauthClients().find(client => client.id === resolved.clientId);
   const grant=resolved && policy ? {...resolved,scopes:resolved.scopes.filter(s=>policy.scopes.includes(s))}:null;
   if(!grant?.scopes.length)return jsonResponse({error:'unauthorized'},401,{...cors,'WWW-Authenticate':'Bearer resource_metadata="'+c.metadata+'", scope="'+READ_SCOPES.join(' ')+'"'});
   if(request.method==='GET')return jsonResponse({error:'method_not_allowed'},405,{...cors,Allow:'POST, OPTIONS'});
