@@ -18,13 +18,13 @@ function manifests(mode) {
     (mode === 'records' ? ' Reviewing submissions and grading require separate teacher consent.' : '');
   const plugin = {
     $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
-    name: 'neuroclass', version: '1.0.0', description, homepage: site,
+    name: 'neuroclass', version: '1.0.1', description, homepage: site,
     extensions: { 'com.openai': { interface: {
-      displayName: 'NeuroClass', shortDescription: 'Check your classrooms, tests and assignments',
+      displayName: 'NeuroClass', shortDescription: 'Classrooms and assessments',
       longDescription: description, developerName: 'NeuroClass', category: 'Education',
       capabilities: mode === 'read' ? ['Read'] : ['Read','Write'],
-      websiteURL: site, privacyPolicyURL: site + '/privacy', termsOfServiceURL: site + '/terms',
-      logo: './assets/logo.png',
+      websiteURL: site, supportURL: site + '/contact', privacyPolicyURL: site + '/privacy', termsOfServiceURL: site + '/terms',
+      logo: './assets/logo.svg', composerIcon: './assets/logo.svg',
       defaultPrompt: ['Show only my NeuroClass classroom names.', 'Which assignments are due this week?'],
     } } },
   };
@@ -44,7 +44,7 @@ function manifests(mode) {
   return { 'plugin.json': plugin, 'mcp.json': mcp };
 }
 
-// Deterministic ZIP (stored entries, fixed DOS epoch). PNG is already compressed.
+// Deterministic ZIP (stored entries, fixed DOS epoch).
 function archive(files) {
   const entries = [], directory = [];
   let offset = 0;
@@ -78,7 +78,7 @@ function archive(files) {
 }
 
 const root = new URL('../public/', import.meta.url);
-const logo = readFileSync(new URL('logo.png', root));
+const logo = readFileSync(new URL('./assets/neuroclass-plugin.svg', import.meta.url));
 const check = process.argv.includes('--check');
 if (!check) mkdirSync(new URL('plugins/', root), { recursive: true });
 for (const mode of modes) {
@@ -86,7 +86,13 @@ for (const mode of modes) {
   for (const [name, data] of Object.entries(manifests(mode))) {
     files[name] = Buffer.from(JSON.stringify(data, null, 2) + '\n');
   }
-  files['assets/logo.png'] = logo;
+  const listing = JSON.parse(files['plugin.json'].toString()).extensions['com.openai'].interface;
+  assert.ok(listing.shortDescription.length <= 30);
+  for (const key of ['websiteURL', 'supportURL', 'privacyPolicyURL', 'termsOfServiceURL']) {
+    assert.equal(new URL(listing[key]).origin, site);
+  }
+  assert.match(logo.toString(), /viewBox="0 0 128 128"/);
+  files['assets/logo.svg'] = logo;
   const zip = archive(files);
   const path = new URL('plugins/neuroclass-' + mode + '.zip', root);
   if (check) assert.deepEqual(readFileSync(path), zip, 'Stale plugin: ' + mode);
