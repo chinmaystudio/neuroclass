@@ -134,7 +134,9 @@ export function errorResponse(request: Request, error: unknown): Response {
 /** Converts a Supabase/PostgREST error into an ApiError without exposing internals. */
 export function dbFail(context: string, error: { message?: string; code?: string } | null | undefined): never {
   console.error(`[db] ${context}`, error?.code, error?.message);
-  if (error?.code === '23505') throw conflict('This action conflicts with an existing record.');
+  if (error?.code === 'NC001') throw conflict('The test has changed, closed or been reviewed. Reload it or duplicate it for a new sitting.');
+    if (error?.code === 'NC002') throw conflict('The answer window has closed. Check the submission receipt.');
+    if (error?.code === '23505') throw conflict('This action conflicts with an existing record.');
   throw new ApiError(500, 'A database operation failed. Please try again.', 'database');
 }
 

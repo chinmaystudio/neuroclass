@@ -109,12 +109,13 @@ export async function heartbeat(attemptId: string, user: AuthedUser, raw: unknow
   const config = readConfig(test.config);
   if (attempt.status === 'in_progress' && isExpired(attempt.expires_at, new Date(), config.submissionGraceSeconds)) {
     await finalizeAttempt(attempt, test, 'timeout');
-    return { status: 'auto_submitted', serverTime: new Date().toISOString(), expiresAt: attempt.expires_at };
+    const { attempt: fresh } = await loadOwnAttempt(attemptId, user);
+    return { status: fresh.status, receipt: fresh.submission_receipt, serverTime: new Date().toISOString(), expiresAt: fresh.expires_at };
   }
   if (['calibrating', 'in_progress'].includes(attempt.status)) {
     await db().from('attempts').update({ heartbeat_at: new Date().toISOString(), camera_status: input.cameraStatus }).eq('id', attemptId);
   }
-  return { status: attempt.status, serverTime: new Date().toISOString(), expiresAt: attempt.expires_at, warningCount: attempt.warning_count, identityStatus: attempt.identity_status };
+  return { status: attempt.status, receipt: attempt.submission_receipt, serverTime: new Date().toISOString(), expiresAt: attempt.expires_at, warningCount: attempt.warning_count, identityStatus: attempt.identity_status };
 }
 
 /* ------------------------------ Identity ------------------------------ */

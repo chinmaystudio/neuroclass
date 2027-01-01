@@ -1,3 +1,4 @@
+import { processGrade, runExamWorker } from '../../modules/assessments/grading';
 /**
  * End-to-end API tests for the consolidated LMS against a real PostgreSQL
  * database (see prepare-db.sh). Run with:
@@ -217,6 +218,9 @@ suite('consolidated LMS (integration)', () => {
     it('submits once, grades on the server, and refuses duplicates', async () => {
       const [first, second] = await Promise.all([call('POST', `attempts/${attemptId}/submit`, S_A.token), call('POST', `attempts/${attemptId}/submit`, S_A.token)]);
       expect([first.status, second.status]).toEqual([200, 200]);
+      expect(first.body.receipt).toEqual(second.body.receipt);
+      expect(first.body.receipt.attemptId).toBe(attemptId);
+      expect(first.body.receipt.revisions[questionIds[0]]).toBeGreaterThan(0);
       expect([first.body.alreadySubmitted, second.body.alreadySubmitted].filter(Boolean)).toHaveLength(1);
       const { rows } = await pg.pool.query('select status, score from attempts where id = $1', [attemptId]);
       expect(rows[0].status).toBe('submitted'); // long answer awaits teacher
@@ -237,7 +241,11 @@ suite('consolidated LMS (integration)', () => {
       expect((await call('POST', `tests/${testId}/release-results`, T_A.token, { released: true })).status).toBe(200);
       const result = await call('GET', `attempts/${attemptId}/result`, S_A.token);
       expect(result.body).toMatchObject({ resultsReleased: true, score: 7.5, maxScore: 8 });
-      expect(result.body.breakdown[0].correctOptionIds).toBeNull(); // showCorrectAnswers is off
+      expect(result.body.breakdown).toEqual([]);
+      expect(result.body.reviewPending).toBe(true);
+      expect((await call('POST', `tests/${testId}/close`, T_A.token)).status).toBe(200);
+      const closed = await call('GET', `attempts/${attemptId}/result`, S_A.token);
+      expect(closed.body.breakdown[0].correctOptionIds).toBeNull(); // showCorrectAnswers is off
       const results = await call('GET', `tests/${testId}/results`, T_A.token);
       expect(results.body.metrics).toMatchObject({ submitted: 1, average: 93.8 });
     });
@@ -327,6 +335,85 @@ suite('consolidated LMS (integration)', () => {
     });
   });
 
+  describe('Exam reliability', () => {
+    async function paper() {
+      const draft = await call('POST', `classrooms/${CLASS_A}/tests`, T_A.token, {
+        title: 'Recovery', durationMinutes: 5, security: { requireFullscreen: false },
+        config: { releaseResultsImmediately: true, showCorrectAnswers: true, submissionGraceSeconds: 0 },
+      });
+      const id = draft.body.id;
+      const saved = await call('PUT', `tests/${id}/questions`, T_A.token, { version: 0, questions: [mcq('Version one', 0, 3)] });
+      expect(saved.body.paperVersion).toBe(1);
+      return id;
+    }
+    async function start(id: string) {
+      expect((await call('POST', `tests/${id}/publish`, T_A.token)).status).toBe(200);
+      const a = (await call('POST', `tests/${id}/attempts`, S_A.token)).body;
+      const q = a.questions[0];
+      const path = `attempts/${a.attempt.id}`;
+      const saved = await call('PUT', `${path}/answers/${q.id}`, S_A.token, {
+        response: { optionIds: [q.options[0].id] }, revision: 4,
+      });
+      expect(saved.body.saved).toBe(true);
+      return { aid: a.attempt.id, path, qid: q.id };
+    }
+    it('rolls back partial replacements and rejects stale editor versions', async () => {
+      const id = await paper();
+      const stale = await call('PUT', `tests/${id}/questions`, T_A.token, { version: 0, questions: [mcq('Stale', 0)] });
+      expect(stale.status).toBe(409);
+      const bad = [{ type: 'coding', prompt: 'Second', options: [], answer_key: {}, marks: 4, negative_marks: 0,
+        cases: [{ input: '1', expected_output: '1', position: 0, weight: -1, is_hidden: true }] }];
+      await expect(pg.pool.query('select nc_replace_exam_paper($1,$2,1,$3)', [T_A.id,id,JSON.stringify(bad)])).rejects.toMatchObject({ code: '23514' });
+      const again = (await call('GET', `tests/${id}`, T_A.token)).body;
+      expect(again).toMatchObject({ paperVersion: 1, totalMarks: 3, questions: [{ prompt: 'Version one' }] });
+    });
+    it('freezes the saved revision, delays details until everyone finishes and blocks reopening after disclosure', async () => {
+      const id = await paper();
+      const { path, aid, qid } = await start(id);
+      const other = (await call('POST', `tests/${id}/attempts`, S_A2.token)).body.attempt;
+      const submitted = (await call('POST', path + '/submit', S_A.token)).body;
+      expect(submitted.receipt.revisions[qid]).toBe(4);
+      expect(submitted.score).toBe(3);
+      await expect(pg.pool.query('update attempt_answers set revision=5 where attempt_id=$1', [aid])).rejects.toMatchObject({ code: 'NC002' });
+      const read = async () => (await call('GET', path + '/result', S_A.token)).body;
+      expect(await read()).toMatchObject({ reviewPending: true, score: 3, breakdown: [] });
+      await call('POST', `tests/${id}/close`, T_A.token);
+      expect((await read()).breakdown).toEqual([]);
+      await call('POST', `attempts/${other.id}/submit`, S_A2.token);
+      expect((await read()).breakdown[0].correctOptionIds).toEqual(['o1']);
+      expect((await call('POST', `tests/${id}/reopen`, T_A.token)).status).toBe(409);
+      expect((await read()).receipt).toEqual(submitted.receipt);
+    });
+    it('expires an offline attempt, recovers a lost lease and grades it exactly once', async () => {
+      const { aid, path, qid } = await start(await paper());
+      await pg.pool.query("update attempts set expires_at=now()-interval '30 seconds' where id=$1", [aid]);
+      expect((await pg.rpc('nc_expire_exams')).data).toBe(1);
+      expect((await pg.rpc('nc_expire_exams')).data).toBe(0);
+      const claim = await pg.rpc('nc_claim_exam_grade', { p_id: aid });
+      expect(claim.data.grading_tries).toBe(1);
+      expect(await processGrade(aid)).toBeNull();
+      await pg.pool.query('update attempts set grading_due_at=now() where id=$1', [aid]);
+      const counts = await runExamWorker();
+      expect(counts.complete).toBeGreaterThanOrEqual(1);
+      const result = await call('GET', path + '/result', S_A.token);
+      expect(result.body).toMatchObject({ status: 'evaluated', score: 3, receipt: { revisions: { [qid]: 4 } } });
+      expect(await processGrade(aid)).toBeNull();
+    });
+    it('makes the final save and receipt agree when submission races a save', async () => {
+      const { aid, path, qid } = await start(await paper());
+      const [save, submit] = await Promise.all([
+        call('PUT', path + '/answers/' + qid, S_A.token, { revision: 5, response: { optionIds: ['o2'] } }),
+        call('POST', path + '/submit', S_A.token),
+      ]);
+      expect([200,409]).toContain(save.status);
+      const won = save.body.saved === true;
+      const frozen = submit.body.receipt.revisions[qid];
+      expect(frozen).toBe(won ? 5 : 4);
+      expect(submit.body.score).toBe(won ? 0 : 3);
+      expect((await pg.pool.query('select revision from attempt_answers where attempt_id=$1', [aid])).rows[0].revision).toBe(frozen);
+    });
+  });
+
   describe('Scenario D — coding exam with hidden test cases', () => {
     const sandbox: ExecutionProvider = { name: 'fake-sandbox', execute: async ({ source, stdin }) => {
       // Simulates a correct "double the number" program and a broken one.
@@ -384,6 +471,13 @@ suite('consolidated LMS (integration)', () => {
       const { rows } = await pg.pool.query('select a.status, aa.needs_manual_review from attempts a join attempt_answers aa on aa.attempt_id = a.id where a.id = $1', [a.attempt.id]);
       expect(rows[0]).toMatchObject({ status: 'submitted', needs_manual_review: true });
       __setProviderForTests(sandbox);
+      const id = a.attempt.id;
+      const stored = (await pg.pool.query('select grading_due_at,submission_receipt from attempts where id=$1',[id])).rows[0];
+      expect(stored.grading_due_at).toBeTruthy();
+      await pg.pool.query('update attempts set grading_due_at=now() where id=$1',[id]);
+      expect(await processGrade(id)).toBe('complete');
+      const recovered = (await pg.pool.query('select status, score, submission_receipt, grading_due_at from attempts where id=$1',[id])).rows[0];
+      expect(recovered).toMatchObject({ status: 'evaluated', score: 5, submission_receipt: stored.submission_receipt, grading_due_at: null });
     });
   });
 

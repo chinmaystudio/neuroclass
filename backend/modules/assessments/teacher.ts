@@ -126,26 +126,21 @@ export async function replaceQuestions(testId: string, user: AuthedUser, raw: un
   const { test } = await teacherTest(testId, user);
   if (test.status === 'archived') throw conflict('Archived tests cannot be edited.');
   if (await countAttempts(testId) > 0) throw conflict('Students have already started this test, so its questions are locked. Duplicate the test to make changes.');
-  const questions = z.array(questionInputSchema).max(300).parse(raw);
+  // Older mobile/MCP clients send an array. Web editors also provide the version
+  // they loaded, so a stale tab cannot overwrite a newer save.
+  const input = Array.isArray(raw) ? { questions: raw, version: test.paper_version }
+    : z.object({ questions: z.array(z.unknown()), version: z.number().int().nonnegative() }).parse(raw);
+  const questions = z.array(questionInputSchema).max(300).parse(input.questions);
+  if (!questions.length && test.status !== 'draft') throw conflict('A published paper cannot be empty.');
   if (test.exam_mode === 'coding' && !questions.some((q) => q.type === 'coding')) throw badRequest('A coding exam needs at least one coding question.');
-
-  const { error: delError } = await db().from('test_questions').delete().eq('test_id', testId);
-  if (delError) dbFail('clear questions', delError);
-  if (questions.length) {
-    const rows = questions.map((q, i) => ({ ...(q.id ? { id: q.id } : {}), ...toStoredQuestion(q, i), test_id: testId }));
-    const { data: inserted, error } = await db().from('test_questions').insert(rows).select('id,position');
-    if (error) dbFail('insert questions', error);
-    const idByPosition = new Map((inserted ?? []).map((r: any) => [r.position, r.id]));
-    const caseRows = questions.flatMap((q, i) => (q.type === 'coding' ? q.testCases.map((tc, j) => ({ question_id: idByPosition.get(i), position: j, input: tc.input, expected_output: tc.expectedOutput, is_hidden: tc.isHidden, weight: tc.weight })) : []));
-    if (caseRows.length) {
-      const { error: caseError } = await db().from('coding_test_cases').insert(caseRows);
-      if (caseError) dbFail('insert test cases', caseError);
-    }
-  }
-  const total = questions.reduce((sum, q) => sum + q.marks, 0);
-  // The legacy JSONB column is cleared so answer keys no longer live there.
-  const { error: totalError } = await db().from('tests').update({ total_marks: total, questions: [], updated_at: new Date().toISOString() }).eq('id', testId);
-  if (totalError) dbFail('update totals', totalError);
+  const rows = questions.map((q, position) => ({
+    ...toStoredQuestion(q, position),
+    cases: q.testCases.map((tc, i) => ({ position: i, input: tc.input, expected_output: tc.expectedOutput, is_hidden: tc.isHidden, weight: tc.weight })),
+  }));
+  const { data: total, error } = await db().rpc('nc_replace_exam_paper', {
+    p_actor: user.id, p_test_id: testId, p_version: input.version, p_rows: rows,
+  });
+  if (error) dbFail('replace exam paper', error);
   await audit({ actor: user.id, classroomId: test.classroom_id, entityType: 'test', entityId: testId, action: 'questions.replace', details: { count: questions.length, total } });
   return getTeacherTest(testId, user);
 }
@@ -166,8 +161,9 @@ export async function publishTest(testId: string, user: AuthedUser, raw: unknown
     if (missing.length) throw badRequest('Every coding question needs at least one test case before publishing.');
   }
   const total = questions.reduce((sum, q) => sum + Number(q.marks), 0);
-  const { data, error } = await db().from('tests').update({ status: 'published', scheduled_start: start ?? null, scheduled_end: end ?? null, published_at: new Date().toISOString(), total_marks: total, updated_at: new Date().toISOString() }).eq('id', testId).select(TEST_COLUMNS).single();
+  const { data, error } = await db().from('tests').update({ status: 'published', scheduled_start: start ?? null, scheduled_end: end ?? null, published_at: new Date().toISOString(), total_marks: total, updated_at: new Date().toISOString() }).eq('id', testId).eq('paper_version', test.paper_version).select(TEST_COLUMNS).maybeSingle();
   if (error) dbFail('publish test', error);
+  if (!data) throw conflict('The paper changed. Reload and review it before publishing.');
   await audit({ actor: user.id, classroomId: test.classroom_id, entityType: 'test', entityId: testId, action: 'publish', details: { start, end } });
   // Email enrolled students (once per test, however many times it is re-published).
   const published = data as unknown as TestRow;
@@ -235,7 +231,7 @@ export async function testResults(testId: string, user: AuthedUser) {
   const { test } = await teacherTest(testId, user);
   const questions = await loadQuestions(testId);
   const { data: attempts, error } = await db().from('attempts')
-    .select('id,student_id,student_record_id,status,score,max_score,percentage,started_at,expires_at,submitted_at,evaluated_at,integrity_score,risk_level,warning_count,identity_status,attempt_number,submission_source')
+    .select('id,student_id,student_record_id,status,score,max_score,percentage,started_at,expires_at,submitted_at,evaluated_at,integrity_score,risk_level,warning_count,identity_status,attempt_number,submission_source,grading_due_at,grading_tries')
     .eq('test_id', testId).order('started_at', { ascending: false }).limit(1000);
   if (error) dbFail('results attempts', error);
   const rows = attempts ?? [];
@@ -277,6 +273,7 @@ export async function testResults(testId: string, user: AuthedUser) {
     attempts: rows.map((a: any) => ({
       id: a.id, status: a.status, score: a.score === null ? null : Number(a.score), maxScore: a.max_score === null ? null : Number(a.max_score), percentage: a.percentage === null ? null : Number(a.percentage),
       startedAt: a.started_at, submittedAt: a.submitted_at, evaluatedAt: a.evaluated_at, integrityScore: a.integrity_score === null ? null : Number(a.integrity_score), riskLevel: a.risk_level, warningCount: a.warning_count, identityStatus: a.identity_status, attemptNumber: a.attempt_number, submissionSource: a.submission_source,
+      gradingState: a.status === 'evaluated' ? 'complete' : a.grading_due_at ? 'queued' : a.grading_tries >= 5 ? 'attention' : 'manual',
       student: byId.get(a.student_record_id) ? { id: a.student_record_id, name: byId.get(a.student_record_id).name, email: byId.get(a.student_record_id).email, rollNumber: byId.get(a.student_record_id).roll_number } : { id: a.student_record_id, name: 'Student', email: null, rollNumber: null },
     })),
     perQuestion,
@@ -350,7 +347,7 @@ export async function gradeAttempt(attemptId: string, user: AuthedUser, raw: unk
   return recomputeAttempt(attemptId, test, user, input.finalize);
 }
 
-export async function recomputeAttempt(attemptId: string, test: TestRow, user: AuthedUser | null, finalize: boolean) {
+export async function recomputeAttempt(attemptId: string, test: TestRow, user: AuthedUser | null, finalize: boolean, lease?: string) {
   const questions = await loadQuestions(test.id);
   const { data: answers, error: answerError } = await db().from('attempt_answers').select('question_id,awarded_marks,needs_manual_review').eq('attempt_id', attemptId);
   if (answerError) dbFail('load grades', answerError);
@@ -358,9 +355,12 @@ export async function recomputeAttempt(attemptId: string, test: TestRow, user: A
   const summary = summarizeAttempt(questions.map((q) => ({ awarded: Number(byQ.get(q.id)?.awarded_marks ?? 0), max: Number(q.marks), needsManual: byQ.get(q.id)?.awarded_marks == null || Boolean(byQ.get(q.id)?.needs_manual_review) })), Number(test.total_marks) || questions.reduce((s, q) => s + Number(q.marks), 0));
   const patch: Record<string, unknown> = { score: summary.score, max_score: summary.max, percentage: summary.percentage };
   if (finalize && !summary.pendingManual) Object.assign(patch, { status: 'evaluated', evaluated_at: new Date().toISOString(), evaluated_by: user?.id ?? 'system' });
-  const { error } = await db().from('attempts').update(patch).eq('id', attemptId);
+  if (patch.status === 'evaluated') Object.assign(patch, { grading_due_at: null, grading_token: null });
+  let write = db().from('attempts').update(patch).eq('id', attemptId);
+  if (lease) write = write.eq('grading_token', lease).in('status', ['submitted', 'auto_submitted']);
+  const { error } = await write;
   if (error) dbFail('recompute attempt', error);
-  if (finalize && summary.pendingManual) {
+  if (finalize && summary.pendingManual && !lease) {
     // A grade may be reopened when its previous automatic result was invalid.
     // Retain the existing submitted/timeout status, but never release it as evaluated.
     const { error: reopenError } = await db().from('attempts').update({ status: 'submitted', evaluated_at: null, evaluated_by: null }).eq('id', attemptId).eq('status', 'evaluated');

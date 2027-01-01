@@ -54,7 +54,7 @@ export type TeacherTestSummary = {
   createdAt: string; updatedAt: string | null; publishedAt: string | null; questionCount?: number;
   stats?: { active: number; submitted: number; pendingReview: number };
 };
-export type TeacherTestDetail = TeacherTestSummary & { attemptCount: number; questionsLocked: boolean; questions: EditableQuestion[] };
+export type TeacherTestDetail = TeacherTestSummary & { paperVersion: number; attemptCount: number; questionsLocked: boolean; questions: EditableQuestion[] };
 
 export type StudentTest = {
   id: string; title: string; subject: string | null; description: string | null; instructions: string | null; durationMinutes: number; totalMarks: number; passingMarks: number | null;
@@ -70,8 +70,9 @@ export type StudentQuestion = {
   coding: { languages: LanguageId[]; starterCode: Record<string, string>; timeLimitMs: number; sampleTestCases: Array<{ input: string; expectedOutput: string }> } | null;
 };
 
+export type ExamReceipt = { id: string; submittedAt: string; attemptId: string; revisions: Record<string, number> };
 export type AttemptState = {
-  attempt: { id: string; status: string; attemptNumber: number; startedAt: string; expiresAt: string | null; identityStatus: 'not_required' | 'pending' | 'verified' | 'failed' | 'manual_review'; consentAt: string | null; warningCount: number };
+  attempt: { receipt?: ExamReceipt | null; id: string; status: string; attemptNumber: number; startedAt: string; expiresAt: string | null; identityStatus: 'not_required' | 'pending' | 'verified' | 'failed' | 'manual_review'; consentAt: string | null; warningCount: number };
   serverTime: string;
   test: { id: string; title: string; instructions: string | null; description: string | null; durationMinutes: number; totalMarks: number; examMode: 'standard' | 'coding'; allowBackNavigation: boolean; security: Pick<SecurityConfig, 'requireCamera' | 'requireIdentityVerification' | 'livenessCheck' | 'requireFullscreen' | 'tabSwitchDetection' | 'blockClipboard' | 'liveProctoring' | 'identityRecheckSeconds' | 'proctoringFailurePolicy' | 'cameraDisconnectPolicy' | 'fullscreenExitPolicy' | 'thresholds'> };
   questions: StudentQuestion[];

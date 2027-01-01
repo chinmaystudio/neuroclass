@@ -97,6 +97,8 @@ export const ResultModal: React.FC<{ attemptId: string; onClose: () => void }> =
     <Modal title={r?.test?.title ?? 'Result'} onClose={onClose} wide>
       {result.loading && !r ? <Spinner /> : result.error ? <ErrorNote message={result.error} /> : r && (
         <div className="space-y-5">
+          {r.receipt && <p className="break-all text-sm text-ink-2">Submission receipt <code>{r.receipt.id}</code> · {formatDateTime(r.receipt.submittedAt)}</p>}
+          {r.reviewPending && <p className="text-sm text-ink-2">Question review will open after the test closes and all attempts finish.</p>}
           {!r.resultsReleased ? <p className="rounded-card bg-primary-light p-4 text-sm text-primary-dark ">Your exam was submitted on {formatDateTime(r.submittedAt)}. Your teacher hasn’t released the results yet.</p> : (
             <>
               <div className="rounded-card bg-brand-gradient p-6 text-white"><p className="text-meta font-bold text-white">Your score</p><p className="text-4xl font-semibold">{r.score} <span className="text-xl text-white">/ {r.maxScore}</span></p><p className="text-sm text-white">{r.percentage}%{r.passingMarks !== null ? ` · ${r.score >= r.passingMarks ? 'Passed' : 'Below passing marks'}` : ''}</p></div>

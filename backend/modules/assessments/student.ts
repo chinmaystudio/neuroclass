@@ -3,17 +3,17 @@ import { isDeepStrictEqual } from 'node:util';
 import { badRequest, conflict, db, dbFail, forbidden, notFound, type AuthedUser } from '../core/http';
 import { audit, requireStudent } from '../core/access';
 import {
-  availabilityOf, buildAttemptOrder, computeExpiry, gradeObjective, isExpired, OBJECTIVE_TYPES, readConfig, readSecurity,
+  availabilityOf, buildAttemptOrder, computeExpiry, isExpired, readConfig, readSecurity,
   toStudentQuestion, validateResponse, type QuestionRow,
 } from './domain';
-import { durationOf, loadQuestions, loadTest, loadTestCases, loadTestWithAccess, testSummary, TEST_COLUMNS, type TestRow } from './repo';
-import { recomputeAttempt } from './teacher';
-import { evaluateAttemptCoding } from '../coding/service';
+import { durationOf, loadQuestions, loadTest, loadTestCases, loadTestWithAccess, TEST_COLUMNS, type TestRow } from './repo';
+import { processGrade } from './grading';
 
 const OPEN = ['calibrating', 'in_progress'];
 const FINISHED = ['submitted', 'auto_submitted', 'evaluated', 'flagged'];
 
 export type AttemptRow = {
+  submission_receipt: { id: string; attemptId: string; submittedAt: string; revisions: Record<string, number> } | null;
   id: string; test_id: string; classroom_id: string; student_id: string; student_record_id: string | null; status: string;
   started_at: string; expires_at: string | null; submitted_at: string | null; attempt_number: number;
   question_order: string[]; option_order: Record<string, string[]>; identity_status: string; identity_checks: number;
@@ -29,9 +29,10 @@ export async function listStudentTests(classroomId: string, user: AuthedUser) {
   if (error) dbFail('student tests', error);
   const tests = (data ?? []) as unknown as TestRow[];
   const ids = tests.map((t) => t.id);
-  const { data: attempts } = ids.length
+  const { data: attempts, error: attemptsError } = ids.length
     ? await db().from('attempts').select('id,test_id,status,score,max_score,percentage,submitted_at,attempt_number,expires_at').in('test_id', ids).eq('student_id', user.id)
     : { data: [] as any[] };
+  if (attemptsError) dbFail('list attempts', attemptsError);
   return tests.map((t) => {
     const mine = (attempts ?? []).filter((a: any) => a.test_id === t.id);
     const config = readConfig(t.config);
@@ -39,6 +40,7 @@ export async function listStudentTests(classroomId: string, user: AuthedUser) {
     const open = mine.find((a: any) => OPEN.includes(a.status));
     const finished = mine.filter((a: any) => FINISHED.includes(a.status));
     const latest = finished.sort((a: any, b: any) => (b.attempt_number ?? 0) - (a.attempt_number ?? 0))[0];
+    const showTotal = latest?.status === 'evaluated' && (t.results_released || config.releaseResultsImmediately);
     const availability = availabilityOf(t);
     const attemptsUsed = mine.filter((a: any) => a.status !== 'abandoned').length;
     return {
@@ -51,8 +53,8 @@ export async function listStudentTests(classroomId: string, user: AuthedUser) {
       attemptsUsed,
       openAttemptId: open?.id ?? null,
       canStart: availability === 'active' && (Boolean(open) || attemptsUsed < config.attemptLimit),
-      myStatus: open ? 'in_progress' : latest ? (t.results_released && latest.status === 'evaluated' ? 'results_published' : latest.status === 'evaluated' ? 'evaluated' : 'submitted') : availability === 'ended' ? 'missed' : 'not_started',
-      result: latest && t.results_released ? { attemptId: latest.id, score: latest.score === null ? null : Number(latest.score), maxScore: latest.max_score === null ? null : Number(latest.max_score), percentage: latest.percentage === null ? null : Number(latest.percentage) } : null,
+      myStatus: open ? 'in_progress' : latest ? (showTotal ? 'results_published' : latest.status === 'evaluated' ? 'evaluated' : 'submitted') : availability === 'ended' ? 'missed' : 'not_started',
+      result: latest && showTotal ? { attemptId: latest.id, score: latest.score === null ? null : Number(latest.score), maxScore: latest.max_score === null ? null : Number(latest.max_score), percentage: latest.percentage === null ? null : Number(latest.percentage) } : null,
       lastAttemptId: latest?.id ?? null,
       submittedAt: latest?.submitted_at ?? null,
     };
@@ -183,7 +185,7 @@ export async function getAttemptState(attemptId: string, user: AuthedUser) {
   const base = {
     attempt: {
       id: attempt.id, status: attempt.status, attemptNumber: attempt.attempt_number, startedAt: attempt.started_at, expiresAt: attempt.expires_at,
-      identityStatus: attempt.identity_status, consentAt: attempt.consent_at, warningCount: attempt.warning_count,
+      receipt: attempt.submission_receipt, identityStatus: attempt.identity_status, consentAt: attempt.consent_at, warningCount: attempt.warning_count,
     },
     serverTime: new Date().toISOString(),
     test: {
@@ -199,7 +201,8 @@ export async function getAttemptState(attemptId: string, user: AuthedUser) {
   const byId = new Map(questions.map((q) => [q.id, q]));
   const order = (attempt.question_order?.length ? attempt.question_order : questions.map((q) => q.id)).filter((id) => byId.has(id));
   const samples = await loadTestCases(questions.filter((q) => q.type === 'coding').map((q) => q.id), false);
-  const { data: answers } = await db().from('attempt_answers').select('question_id,response,marked_for_review,revision,saved_at').eq('attempt_id', attemptId);
+  const { data: answers, error: stateError } = await db().from('attempt_answers').select('question_id,response,marked_for_review,revision,saved_at').eq('attempt_id', attemptId);
+  if (stateError) dbFail('resume answers', stateError);
   return {
     ...base,
     questions: order.map((id) => toStudentQuestion(byId.get(id)!, attempt.option_order?.[id], samples.filter((s) => s.question_id === id))),
@@ -288,68 +291,28 @@ export async function submitAttempt(attemptId: string, user: AuthedUser) {
   const { attempt, test } = await loadOwnAttempt(attemptId, user);
   if (FINISHED.includes(attempt.status)) return { alreadySubmitted: true, ...(await resultView(attempt, test)) };
   if (attempt.status !== 'in_progress') throw conflict('This attempt cannot be submitted.');
-  // Only the request that wins the conditional lock grades the attempt; a
-  // concurrent duplicate (double click, retry) is reported as already submitted.
-  // The deadline belongs to the server, not a client-provided submit reason.
-  const source = isExpired(attempt.expires_at, new Date()) ? 'timeout' : 'student';
-  const won = await finalizeAttempt(attempt, test, source);
+  const won = await finalizeAttempt(attempt, test, 'student');
   const { attempt: fresh } = await loadOwnAttempt(attemptId, user);
   return { alreadySubmitted: !won, ...(await resultView(fresh, test)) };
 }
 
-/**
- * Locks the attempt (exactly once, guarded by a conditional update), grades
- * objective and coding answers on the server, and computes the score.
- */
-export async function finalizeAttempt(attempt: AttemptRow, test: TestRow, source: 'student' | 'timeout' | 'teacher'): Promise<boolean> {
-  const status = source === 'timeout' ? 'auto_submitted' : 'submitted';
-  const { data: locked, error } = await db().from('attempts').update({ status, submitted_at: new Date().toISOString(), finished_at: new Date().toISOString(), submission_source: source }).eq('id', attempt.id).eq('status', 'in_progress').select('id');
-  if (error) dbFail('lock attempt', error);
-  if (!locked?.length) return false; // someone else already finalised it
-
-  const config = readConfig(test.config);
-  const questions = await loadQuestions(test.id);
-  const { data: answers } = await db().from('attempt_answers').select('id,question_id,response').eq('attempt_id', attempt.id);
-  const byQ = new Map((answers ?? []).map((a: any) => [a.question_id, a]));
-  // Grade every non-coding question; write updates concurrently (in small
-  // batches) and insert unanswered questions in one request, so a submit costs
-  // a handful of round trips instead of one per question.
-  const updates: Array<() => PromiseLike<{ error: any }>> = [];
-  const missing: Array<Record<string, unknown>> = [];
-  for (const q of questions) {
-    if (q.type === 'coding') continue;
-    const a = byQ.get(q.id);
-    const grade = gradeObjective(q, a?.response ?? null, config.negativeMarking);
-    const needsManual = grade.needsManual && Boolean(a?.response);
-    const row = { auto_score: OBJECTIVE_TYPES.has(q.type) ? grade.score : null, awarded_marks: grade.score, needs_manual_review: needsManual };
-    if (a) updates.push(() => db().from('attempt_answers').update(row).eq('id', a.id));
-    else missing.push({ attempt_id: attempt.id, question_id: q.id, response: null, ...row });
-  }
-  if (missing.length) {
-    const { error: insertError } = await db().from('attempt_answers').insert(missing);
-    if (insertError && insertError.code !== '23505') console.error('[attempt] grading unanswered questions failed', attempt.id, insertError.code, insertError.message);
-  }
-  for (let i = 0; i < updates.length; i += 8) {
-    const batch = await Promise.all(updates.slice(i, i + 8).map((run) => run()));
-    // The attempt is already locked as submitted; a failed write is logged and
-    // left for the teacher's review (re-grading recomputes it) rather than
-    // turning the student's submit into an error.
-    for (const r of batch) if (r.error) console.error('[attempt] grading write failed', attempt.id, r.error.code, r.error.message);
-  }
-  if (questions.some((q) => q.type === 'coding')) {
-    // Coding answers are evaluated against hidden test cases in the sandbox.
-    // If the sandbox is unavailable they are flagged for manual review instead.
-    await evaluateAttemptCoding(attempt.id, questions, config).catch((err) => console.error('[attempt] coding evaluation failed', err?.message));
-  }
-  await recomputeAttempt(attempt.id, test, null, true);
-  await audit({ actor: attempt.student_id, classroomId: test.classroom_id, entityType: 'attempt', entityId: attempt.id, action: `submit.${source}` });
+/** The receipt and grading job commit together, before any external grading. */
+export async function finalizeAttempt(attempt: AttemptRow, test: TestRow, source: 'student' | 'timeout'): Promise<boolean> {
+  const { data: won, error } = await db().rpc('nc_submit_exam', {
+    p_id: attempt.id, p_student: attempt.student_id, p_timeout_only: source === 'timeout',
+  });
+  if (error) dbFail('submit exam', error);
+  if (!won) return false;
+  const reason = isExpired(attempt.expires_at) ? 'timeout' : source;
+  await audit({ actor: attempt.student_id, classroomId: test.classroom_id, entityType: 'attempt', entityId: attempt.id, action: 'submit.' + reason });
+  await processGrade(attempt.id).catch(() => console.error('[exam] queued for recovery', attempt.id));
   return true;
 }
 
 async function resultView(attempt: AttemptRow, test: TestRow) {
   const config = readConfig(test.config);
   const released = Boolean(test.results_released) || config.releaseResultsImmediately;
-  const base = { attemptId: attempt.id, status: attempt.status, submittedAt: attempt.submitted_at, resultsReleased: released && attempt.status === 'evaluated' };
+  const base = { receipt: attempt.submission_receipt, attemptId: attempt.id, status: attempt.status, submittedAt: attempt.submitted_at, resultsReleased: released && attempt.status === 'evaluated' };
   if (!base.resultsReleased) return base;
   return { ...base, score: attempt.score === null ? null : Number(attempt.score), maxScore: attempt.max_score === null ? null : Number(attempt.max_score), percentage: attempt.percentage === null ? null : Number(attempt.percentage), passingMarks: test.passing_marks === null ? null : Number(test.passing_marks) };
 }
@@ -358,7 +321,13 @@ export async function attemptResult(attemptId: string, user: AuthedUser) {
   const { attempt, test } = await loadOwnAttempt(attemptId, user);
   if (!FINISHED.includes(attempt.status)) throw conflict('This attempt has not been submitted yet.');
   const view = await resultView(attempt, test);
-  if (!view.resultsReleased) return { ...view, test: testSummary(test) };
+  const summary = { ...view, test: { id: test.id, title: test.title, totalMarks: Number(test.total_marks ?? 0) } };
+  if (!view.resultsReleased) return summary;
+  // Scores and question review have distinct release policies. The RPC
+  // serializes disclosure against new starts, extensions and reopening.
+  const { data: review, error } = await db().rpc('nc_open_exam_review', { p_test_id: test.id });
+  if (error) dbFail('check review eligibility', error);
+  if (!review) return { ...summary, reviewPending: true, breakdown: [] };
   const config = readConfig(test.config);
   const questions = await loadQuestions(test.id);
   const { data: answers } = await db().from('attempt_answers').select('question_id,response,awarded_marks,feedback,evaluation').eq('attempt_id', attemptId);

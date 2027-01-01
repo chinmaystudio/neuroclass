@@ -61,7 +61,7 @@ export const TestResults: React.FC<{ testId: string; onBack: () => void; initial
                   {data.attempts.map((a: any) => (
                     <tr key={a.id} className="border-b border-line last:border-0 ">
                       <td className="px-5 py-3"><p className="font-bold">{a.student.name}</p><p className="text-xs text-ink-2">{a.student.rollNumber ? `Roll ${a.student.rollNumber}` : a.student.email}</p></td>
-                      <td><Badge tone={a.status === 'evaluated' ? 'green' : ['submitted', 'auto_submitted'].includes(a.status) ? 'amber' : 'blue'}>{a.status === 'submitted' || a.status === 'auto_submitted' ? 'needs grading' : a.status.replace('_', ' ')}</Badge></td>
+                      <td><Badge tone={a.status === 'evaluated' ? 'green' : ['submitted', 'auto_submitted'].includes(a.status) ? 'amber' : 'blue'}>{a.status === 'submitted' || a.status === 'auto_submitted' ? a.gradingState === 'queued' ? 'grading queued' : a.gradingState === 'attention' ? 'retry limit reached' : 'needs grading' : a.status.replace('_', ' ')}</Badge></td>
                       <td className="font-bold">{a.status === 'evaluated' ? <>{a.score ?? '—'}{a.maxScore ? ` / ${a.maxScore}` : ''} <span className="text-xs font-normal text-ink-2">{a.percentage != null ? `${a.percentage}%` : ''}</span></> : ['submitted', 'auto_submitted', 'flagged'].includes(a.status) ? <span className="text-xs text-ink-2">Not final</span> : '—'}</td>
                       <td><span className={cn('font-bold', (a.integrityScore ?? 100) < 60 ? 'text-danger-ink' : (a.integrityScore ?? 100) < 85 ? 'text-warning-ink' : 'text-success-ink')}>{a.integrityScore ?? 100}</span></td>
                       <td>{a.warningCount}</td>

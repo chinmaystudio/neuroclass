@@ -63,7 +63,7 @@ export class PgSupabase {
     const sql = `select public.${fn}(${keys.map((k, i) => `${k} => $${i + 1}`).join(', ')}) as result`;
     try {
       await this.roundTrip();
-      const { rows } = await this.pool.query(sql, keys.map((k) => args[k]));
+      const { rows } = await this.pool.query(sql, keys.map((k) => k === 'p_rows' ? JSON.stringify(args[k]) : args[k]));
       return { data: rows[0]?.result ?? null, error: null };
     } catch (e: any) {
       return { data: null, error: { message: e.message, code: e.code } };

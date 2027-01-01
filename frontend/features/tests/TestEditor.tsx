@@ -88,7 +88,7 @@ export const TestEditor: React.FC<Props> = ({ classroomId, testId: initialId, on
     if (!testId) throw new Error('Save the test details first.');
     if (invalidCount) throw new Error(`Fix ${invalidCount} question${invalidCount === 1 ? '' : 's'} before saving.`);
     const payload = questions.map((q) => ({ ...q, acceptedAnswers: q.acceptedAnswers.map((a) => a.trim()).filter(Boolean), options: q.options.map((o) => ({ text: o.text, isCorrect: o.isCorrect })), explanation: q.explanation || null, modelAnswer: q.modelAnswer || null, numericAnswer: q.numericAnswer ?? null }));
-    load(await api.put<TeacherTestDetail>(`tests/${testId}/questions`, payload));
+    load(await api.put<TeacherTestDetail>(`tests/${testId}/questions`, { questions: payload, version: detail?.paperVersion }));
     setNotice('Questions saved.');
     if (next) setStep(next);
   });
@@ -166,7 +166,7 @@ export const TestEditor: React.FC<Props> = ({ classroomId, testId: initialId, on
             <Toggle disabled={locked} checked={meta.config.negativeMarking} onChange={(v) => setCfg({ negativeMarking: v })} label="Negative marking" description="Deduct each question’s negative marks for wrong answers." />
             <Toggle disabled={locked} checked={meta.config.allowBackNavigation} onChange={(v) => setCfg({ allowBackNavigation: v })} label="Allow going back to earlier questions" />
             <Toggle checked={meta.config.releaseResultsImmediately} disabled={locked} onChange={(v) => setCfg({ releaseResultsImmediately: v })} label="Show score right after submission" description="Only when every question is auto-graded." />
-            <Toggle checked={meta.config.showCorrectAnswers} disabled={locked} onChange={(v) => setCfg({ showCorrectAnswers: v })} label="Show correct answers with results" />
+            <Toggle checked={meta.config.showCorrectAnswers} disabled={locked} onChange={(v) => setCfg({ showCorrectAnswers: v })} label="Show correct answers after the test closes" description="Question review waits until all attempts finish. Once reviewed, duplicate the test for a new sitting." />
           </div>
           <div className="flex justify-end"><Button loading={saving === 'details'} onClick={() => void saveDetails('questions')} icon={<Save size={14} />}>{testId ? 'Save & continue' : 'Create draft & continue'}</Button></div>
         </Card>

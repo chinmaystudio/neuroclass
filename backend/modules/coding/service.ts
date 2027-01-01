@@ -96,7 +96,8 @@ async function logJob(user: AuthedUser, ctx: RunContext, input: z.infer<typeof r
  * Evaluates submitted code only in a trusted external runner. Manual scores
  * (including zero) are authoritative and never replaced by a re-run.
  */
-export async function evaluateAttemptCoding(attemptId: string, questions: QuestionRow[], _config: TestConfig) {
+export async function evaluateAttemptCoding(attemptId: string, questions: QuestionRow[], _config: TestConfig, recovery = false) {
+  let retryNeeded = false;
   const coding = questions.filter((q) => q.type === 'coding');
   if (!coding.length) return;
   const { data: answers, error: answersError } = await db().from('attempt_answers')
@@ -117,6 +118,8 @@ export async function evaluateAttemptCoding(attemptId: string, questions: Questi
   for (const q of coding) {
     const answer = byQ.get(q.id);
     if (answer?.manual_score != null) continue;
+    if (recovery && answer?.awarded_marks != null && !answer.needs_manual_review &&
+        ['evaluated', 'compile_error', 'no_submission'].includes(answer.evaluation?.status)) continue;
     const response = answer?.response as { language?: LanguageId; source?: string } | null;
 
     const markUnavailable = async (status: 'runner_unavailable' | 'runner_error', message?: string) => {
@@ -128,6 +131,7 @@ export async function evaluateAttemptCoding(attemptId: string, questions: Questi
         prior?.total > 0 && Array.isArray(prior?.results) && prior.results.length === prior.total &&
         prior.results.every((r: any) => r.status !== 'internal_error');
       if (hadTrustedGrade) return;
+      retryNeeded = true;
       await updateAutomatic(answer.id, {
         auto_score: null, awarded_marks: null, needs_manual_review: true,
         evaluation: { status, ...(message ? { message } : {}), passed: 0, total: 0 },
@@ -185,6 +189,7 @@ export async function evaluateAttemptCoding(attemptId: string, questions: Questi
       evaluation: { status: compileError !== null ? 'compile_error' : 'evaluated', passed: results.filter((r) => r.passed).length, total: results.length, compileError, results, language: response.language, evaluatedAt: new Date().toISOString() },
     });
   }
+  return retryNeeded;
 }
 /* --------------------------- Assignment workspaces --------------------------- */
 const workspaceSchema = z.object({ assignmentId: z.string().uuid(), language: z.enum(LANGUAGE_IDS), source: z.string().max(200_000) });

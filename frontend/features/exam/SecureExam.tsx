@@ -75,7 +75,7 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
   const applyState = useCallback((s: AttemptState) => {
     setState(s);
     setOffset(new Date(s.serverTime).getTime() - Date.now());
-    if (['submitted', 'auto_submitted', 'evaluated', 'flagged'].includes(s.attempt.status)) { finishedRef.current = true; setPhase('done'); return; }
+    if (['submitted', 'auto_submitted', 'evaluated', 'flagged'].includes(s.attempt.status)) { finishedRef.current = true; setResult({ receipt: s.attempt.receipt }); setPhase('done'); return; }
     if (s.attempt.status === 'in_progress') {
       setPhase('exam');
       const merged: Record<string, { response: unknown; markedForReview: boolean }> = {};
@@ -126,12 +126,12 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
     if (!attemptId || (phase !== 'exam' && phase !== 'setup')) return;
     const beat = async () => {
       try {
-        const res = await api.post<{ status: string; serverTime: string; expiresAt: string | null; identityStatus: string }>(`attempts/${attemptId}/heartbeat`, { cameraStatus: needsCamera ? (proctor.cameraStatus === 'active' ? 'active' : proctor.cameraStatus === 'blocked' ? 'blocked' : 'off') : 'not_required', fullscreen: Boolean(document.fullscreenElement), visible: !document.hidden });
+        const res = await api.post<{ receipt?: AttemptState['attempt']['receipt']; status: string; serverTime: string; expiresAt: string | null; identityStatus: string }>(`attempts/${attemptId}/heartbeat`, { cameraStatus: needsCamera ? (proctor.cameraStatus === 'active' ? 'active' : proctor.cameraStatus === 'blocked' ? 'blocked' : 'off') : 'not_required', fullscreen: Boolean(document.fullscreenElement), visible: !document.hidden });
         setOffset(new Date(res.serverTime).getTime() - Date.now());
         if (['auto_submitted', 'submitted', 'evaluated', 'flagged'].includes(res.status)) {
           finishedRef.current = true;
           if (!queue.hasPending()) queue.clear();
-          setResult({ resultsReleased: false });
+          setResult({ resultsReleased: false, receipt: res.receipt });
           setPhase('done');
           proctor.stopCamera();
           if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
@@ -286,7 +286,7 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
       if (!saved || queue.hasPending()) {
         if (timedOut()) {
           const fresh = await api.get<AttemptState>(`attempts/${attemptId}`);
-          if (terminal(fresh.attempt.status)) { finish({ resultsReleased: false }); return; }
+          if (terminal(fresh.attempt.status)) { finish({ resultsReleased: false, receipt: fresh.attempt.receipt }); return; }
         }
         throw new Error('Some answers have not been confirmed by the server. Keep this exam open and retry after they sync.');
       }
@@ -298,7 +298,7 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
       // Never infer success from a network error or a conflict response.
       try {
         const fresh = await api.get<AttemptState>(`attempts/${attemptId}`);
-        if (terminal(fresh.attempt.status)) { finish({ resultsReleased: false }); return; }
+        if (terminal(fresh.attempt.status)) { finish({ resultsReleased: false, receipt: fresh.attempt.receipt }); return; }
       } catch { /* retry on reconnect */ }
       if (!finishedRef.current) {
         setError(err instanceof Error ? err.message : 'Submission is not confirmed yet.');
@@ -435,6 +435,7 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
       <div className="mx-auto max-w-lg space-y-5 p-8 text-center">
         {phase === 'submitting' ? <Loader2 className="mx-auto animate-spin text-primary" size={36} /> : <CheckCircle2 className="mx-auto text-success-ink" size={40} />}
         <h1 className="text-2xl font-semibold">{phase === 'submitting' ? 'Submitting your answers…' : 'Exam submitted'}</h1>
+        {phase === 'done' && result?.receipt && <p className="break-all text-sm text-ink-2">Receipt <code>{result.receipt.id}</code><br />{new Date(result.receipt.submittedAt).toLocaleString()} · {Object.keys(result.receipt.revisions).length} saved responses</p>}
         {phase === 'done' && (result?.resultsReleased
           ? <p className="text-lg font-bold">Score: {result.score} / {result.maxScore} <span className="text-ink-2">({result.percentage}%)</span></p>
           : <p className="text-sm text-ink-2">{result?.note ?? 'The server confirmed submission. Your teacher will release the results.'}</p>)}

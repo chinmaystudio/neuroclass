@@ -5,6 +5,10 @@
   "installCommand": "npm install",
   "crons": [
     {
+      "path": "/api/workers/exams",
+      "schedule": "15 3 * * *"
+    },
+    {
       "path": "/api/workers/material-ingestion?limit=5",
       "schedule": "0 0 * * *"
     },

@@ -18,6 +18,8 @@ export type TestRow = {
   scheduled_end: string | null;
   config: unknown;
   security: unknown;
+  paper_version: number;
+  review_opened_at: string | null;
   results_released: boolean;
   exam_mode: 'standard' | 'coding';
   created_by: string | null;
@@ -28,7 +30,7 @@ export type TestRow = {
   questions?: unknown;
 };
 
-export const TEST_COLUMNS = 'id,classroom_id,title,subject,description,instructions,status,duration_mins,total_marks,passing_marks,scheduled_start,scheduled_end,config,security,results_released,exam_mode,created_by,created_at,updated_at,published_at,proctoring_enabled';
+export const TEST_COLUMNS = 'id,classroom_id,title,subject,description,instructions,status,duration_mins,total_marks,passing_marks,scheduled_start,scheduled_end,config,security,paper_version,review_opened_at,results_released,exam_mode,created_by,created_at,updated_at,published_at,proctoring_enabled';
 
 export const durationOf = (test: TestRow) => Number(test.duration_mins ?? test.duration_minutes ?? 60) || 60;
 
@@ -106,6 +108,8 @@ export function testSummary(test: TestRow, questionCount?: number) {
     scheduledEnd: test.scheduled_end,
     examMode: test.exam_mode ?? 'standard',
     resultsReleased: Boolean(test.results_released),
+    paperVersion: test.paper_version,
+    reviewOpened: Boolean(test.review_opened_at),
     config: readConfig(test.config),
     security: readSecurity(test.security),
     createdAt: test.created_at,
