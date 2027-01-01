@@ -45,6 +45,11 @@ for (const u of locs) {
   const title=html.match(/<title>([^<]+)<\/title>/)[1]; assert(!verified.has(title),'duplicate page title '+title); verified.add(title);
   for (const [,asset] of html.matchAll(/(?:href|src)="(\/assets\/[^"?#]+)"/g)) assert(existsSync(join(root,asset.slice(1))),'missing build asset '+asset);
 }
+for (const role of ['students', 'teachers']) {
+  const guide = '/help/getting-started-' + role;
+  assert(file('index.html').includes('href="' + guide + '"'), 'Missing homepage link to ' + guide);
+  assert(file(guide.slice(1) + '.html').includes('Open NeuroClass to sign in or create an account'));
+}
 const home=publicGraph(file('index.html'))['@graph'];
 for(const type of ['WebPage','WebSite','WebApplication','Organization']) assert.equal(home.filter(x=>x['@type']===type).length,1,'missing/duplicate '+type);
 assert(home.find(x=>x['@type']==='WebSite').alternateName.includes('NeuroClass AI Classroom'));assert(file('index.html').includes('NeuroClass AI Classroom'));assert(file('about.html').includes('AlgoVerse 2026') && file('about.html').includes('github.com/chinmaystudio/neuroclass')); const app=home.find(x=>x['@type']==='WebApplication'); assert.equal(app.name,'NeuroClass'); assert.equal(app.url,host+'/');

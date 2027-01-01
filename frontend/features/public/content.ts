@@ -301,7 +301,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'getting-started-teachers',
-    title: 'Getting started as a teacher',
+    title: 'Create a classroom and share a class code',
     description: 'Create your first classroom, invite students with a class code, and find your way around tests, assignments, materials and attendance.',
     audience: 'Teachers',
     minutes: 4,
@@ -457,17 +457,33 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: 'getting-started-students',
-    title: 'Getting started as a student',
-    description: 'Join a class with a code, set up Face ID when needed, take tests, submit assignments and find your results.',
+    title: 'NeuroClass student login and how to join a class',
+    description: 'Sign in to NeuroClass, enter your six-character class code and find your tests, assignments and results. Get help with a missing class or a rejected code.',
     audience: 'Students',
     minutes: 4,
     sections: [
       {
-        heading: 'Join your class',
+        heading: 'Sign in to NeuroClass as a student',
+        paragraphs: [
+          'On the NeuroClass home page, choose Sign in. Use Continue with Google or the email and password for your student account. If this is your first visit, choose Create an account and select “I’m a student”.',
+          'If you forgot your password, select “Forgot your password?” on the sign-in form. Open the recovery email in the same browser profile where you requested it.',
+        ],
+      },
+      {
+        heading: 'Join a class with a six-character code',
         steps: [
-          'Create a student account, or sign in.',
-          'Choose Join a class and enter the code your teacher gave you.',
-          'Register Face ID if you need verified attendance or an exam with identity checks. Ordinary classroom access does not require Face ID.',
+          'Open Classes and select Join a class. Enter the six characters your teacher shared, without extra spaces.',
+          'Enter your name and the roll number or student ID your teacher uses for the class.',
+          'Choose Join without Face ID for ordinary classroom access. Register Face ID if you need verified attendance or a test with identity checks.',
+          'Open Classes again and select the classroom to see its tests, assignments and materials.',
+        ],
+      },
+      {
+        heading: 'What if my class code does not work?',
+        bullets: [
+          'If you only have a roll number, ask your teacher for the class code. Every student in the same classroom uses that code. Your roll number identifies you individually.',
+          'If the code is rejected, ask your teacher to check the current code in the settings for your section. Share any error message privately.',
+          'If a class you previously joined is missing, check that you used the same account as before. Ask your teacher to check the Students tab before creating another account.',
         ],
       },
       {
@@ -496,7 +512,7 @@ export const GUIDES: Guide[] = [
 export type PublicRoute = { path: string; title: string; description: string; changefreq: 'weekly' | 'monthly' | 'yearly'; priority: number };
 
 export const PUBLIC_ROUTES: PublicRoute[] = [
-  { path: '/', title: 'NeuroClass AI Classroom | Online Tests, Assignments & Coding IDE', description: 'NeuroClass AI Classroom from Pune, India: create tests, coding assessments and assignments, manage classes and attendance, and use AI tools with teacher review.', changefreq: 'weekly', priority: 1 },
+  { path: '/', title: 'NeuroClass AI Classroom | Online Tests, Assignments & Coding IDE', description: 'Sign in to NeuroClass AI Classroom to join a class with a code, create online tests, run coding exams in a browser IDE and manage assignments and attendance.', changefreq: 'weekly', priority: 1 },
   { path: '/download', title: 'Download the NeuroClass mobile app', description: 'Check official NeuroClass app availability for Android and iPhone, or use the classroom website on your phone.', changefreq: 'monthly', priority: 0.7 },
   { path: '/help', title: 'Help and guides', description: 'Step-by-step guides for teachers and students: classrooms, tests, proctoring, attendance and results.', changefreq: 'monthly', priority: 0.8 },
   ...GUIDES.map((g) => ({ path: `/help/${g.slug}`, title: g.title, description: g.description, changefreq: 'monthly' as const, priority: 0.7 })),

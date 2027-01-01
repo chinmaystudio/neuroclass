@@ -35,13 +35,18 @@ export const Landing: React.FC<{ onSignIn: () => void; onSignUp: () => void }> =
           NeuroClass AI Classroom: online tests, assignments and coding IDE
         </h1>
         <p className="mt-4 max-w-xl text-[1.0625rem] leading-7 text-ink-2">
-          NeuroClass is a classroom learning management web app for teachers and students. Manage assignments, online exams, a browser coding IDE and attendance; use an AI tutor with classroom materials or connect compatible AI clients through Model Context Protocol (MCP).
+          Teachers use NeuroClass to create online tests, set coding assignments and track attendance. Students join with a class code, write code in the browser and ask an AI tutor about their class materials.
         </p>
-        <p className="mt-4 text-support text-ink-2">An independent student-led project from Pune, India. <Link className="text-primary underline focus-ring" to="/about">Meet the team behind NeuroClass</Link>.</p><div className="mt-8 flex flex-wrap gap-3">
+        <p className="mt-4 text-support text-ink-2">An independent student-led project from Pune, India. <Link className="text-primary underline focus-ring" to="/about">Meet the team behind NeuroClass</Link>.</p>
+        <div className="mt-8 flex flex-wrap gap-3">
           <Button size="lg" onClick={onSignUp}>Create an account</Button>
           <Button size="lg" variant="outline" onClick={onSignIn}>Sign in</Button>
           <Link to="/download" className={buttonClasses('secondary', 'lg')}>Get the mobile app</Link>
         </div>
+        <nav aria-label="Classroom setup guides" className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-support">
+          <Link className="focus-ring text-primary underline" to="/help/getting-started-students">How to join a class with a code</Link>
+          <Link className="focus-ring text-primary underline" to="/help/getting-started-teachers">How to create a classroom</Link>
+        </nav>
       </div>
 
       {/* Product sketch: shapes only, no invented numbers or people. */}

@@ -41,7 +41,10 @@ export const GuidePage: React.FC = () => {
     'creating-a-test': ['choosing-assessment-formats','coding-exams-in-the-browser','classroom-assignments'],
     'coding-exams-in-the-browser': ['creating-a-test','choosing-assessment-formats','getting-started-students'],
     'choosing-assessment-formats': ['creating-a-test','coding-exams-in-the-browser','getting-started-teachers'],
-    'getting-started-teachers': ['creating-a-test','choosing-assessment-formats','verified-attendance'],
+    'getting-started-teachers': ['getting-started-students','creating-a-test','verified-attendance'],
+    'getting-started-students': ['classroom-assignments','verified-attendance','how-proctoring-works'],
+    'how-proctoring-works': ['getting-started-students','verified-attendance','creating-a-test'],
+    'verified-attendance': ['getting-started-students','getting-started-teachers','how-proctoring-works'],
   };
   const recommendation = related[guide.slug];
   const others = recommendation ? recommendation.flatMap(slug => GUIDES.filter(g => g.slug === slug)) : GUIDES.filter(g => g.slug !== guide.slug).slice(0, 3);
@@ -52,6 +55,11 @@ export const GuidePage: React.FC = () => {
       crumbs={[{ label: 'Help', href: '/help' }, { label: guide.title }]}
       meta={<>For {guide.audience.toLowerCase()} · {guide.minutes} min read</>}
     >
+      {(guide.slug === 'getting-started-students' || guide.slug === 'getting-started-teachers') && (
+        <p className="mb-5 text-body">
+          <Link to="/" className="focus-ring text-primary underline">Open NeuroClass to sign in or create an account</Link>
+        </p>
+      )}
       <Prose>
         {guide.sections.map((s, i) => (
           <section key={s.heading}>
