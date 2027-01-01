@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { connectionPrompt, hasClassroomGrant, permissionScopes, validListing } from '../frontend/features/integrations/connectorState';
+import { connectedPrompt, hasRequestedAccess, connectionPrompt, hasClassroomGrant, permissionScopes, validListing } from '../frontend/features/integrations/connectorState';
 
 test('classroom verification requires an unexpired grant for the selected client', () => {
   const grant = { client_id: 'neuroclass-chatgpt', scopes: ['classrooms:read'], expires_at: '2030-01-01T00:00:00Z' };
@@ -42,4 +42,17 @@ test('the optional offline fallback is a labeled JSON list, never an authorizati
   assert.equal(prompt.includes('Copied classroom names (offline)'), true);
   assert.equal(prompt.endsWith(JSON.stringify(names)), true);
   assert.equal(connectionPrompt('https://fixture.invalid/api/mcp/directory',permissionScopes('read')).includes(names[0]), false);
+});
+
+test('connected chats skip setup only when a single grant covers the request', () => {
+  const client_id = 'neuroclass-claude';
+  const expires_at = '2030-01-01T00:00:00Z';
+  const read = { client_id, expires_at, scopes: permissionScopes('read') };
+  const manage = { client_id, expires_at, scopes: ['teacher:manage'] };
+  assert.equal(hasRequestedAccess([read, manage], client_id, permissionScopes('manage'), 0), false);
+  assert.equal(hasRequestedAccess([read], client_id, permissionScopes('read'), 0), true);
+  assert.equal(hasRequestedAccess([read], 'neuroclass-chatgpt', permissionScopes('read'), 0), false);
+  assert.equal(hasRequestedAccess([read], client_id, permissionScopes('read'), Date.parse(expires_at)), false);
+  assert.equal(connectedPrompt().includes('list_classrooms'), true);
+  assert.equal(connectedPrompt().includes('https://'), false);
 });

@@ -4,7 +4,7 @@ import { api } from '../lms/api';
 import { getApiUrl } from '../../config/apiConfig';
 import { useAuth } from '../../context/AuthContext';
 import { Card, Button, useConfirm, useToast } from '../../components/ui';
-import { connectionPrompt, hasClassroomGrant, permissionScopes, validListing } from './connectorState';
+import { connectedPrompt, connectionPrompt, hasRequestedAccess, hasClassroomGrant, permissionScopes, validListing } from './connectorState';
 
 type Connection = { id: string; client_id: string; scopes: string[]; expires_at: string };
 type Client = { client_id: string; scopes: string[] };
@@ -23,7 +23,14 @@ export function ClaudeOAuthSetup() {
   const toast = useToast(), confirm = useConfirm();
   const [providers, setProviders] = useState<Client[] | null>(null);
   const [retry, setRetry] = useState(0);
-  const [selected, setSelected] = useState(CHATGPT);
+  const [selected, setSelected] = useState(() => {
+    try {
+      const previous = window.sessionStorage.getItem('neuroclass:connector');
+      if (previous && clients.some(c => c.id === previous)) return previous;
+    } catch { /* Storage is optional. */ }
+    return CHATGPT as string;
+  });
+  const [copyFailed, setCopyFailed] = useState(false);
   const [includeNames, setIncludeNames] = useState(false);
   const [preview, setPreview] = useState<{ owner: string; names: string[] } | null>(null);
   const [previewError, setPreviewError] = useState(false);
@@ -77,7 +84,8 @@ export function ClaudeOAuthSetup() {
     void refresh();
     const onFocus = () => { void refresh(); };
     window.addEventListener('focus', onFocus);
-    return () => { generation.current++; window.removeEventListener('focus', onFocus); };
+    window.addEventListener('pageshow', onFocus);
+    return () => { generation.current++; window.removeEventListener('focus', onFocus); window.removeEventListener('pageshow', onFocus); };
   }, [providers, user?.id, refresh]);
 
   useEffect(() => {
@@ -106,7 +114,7 @@ export function ClaudeOAuthSetup() {
   }, [includeNames, user?.id, userRole]);
 
   const client = clients.find(c => c.id === selected);
-  const supported = providers?.[0]?.scopes ?? [];
+  const supported = providers?.find(p => p.client_id === selected)?.scopes ?? [];
   const canManage = userRole === 'teacher' && supported.includes('teacher:manage');
   const canGrade = canManage && supported.includes('teacher:records');
   const mode = canGrade && permission === 'records' ? 'records' : canManage && permission !== 'read' ? 'manage' : 'read';
@@ -119,7 +127,22 @@ export function ClaudeOAuthSetup() {
   const authorized = status === 'ready' && hasClassroomGrant(current, selected);
   const share = includeNames && userRole === 'teacher';
   const names = share && preview && preview.owner === user?.id ? preview.names : null;
-  const prompt = connectionPrompt(endpoint, scopes, names, listing);
+  const hasAccess = status === 'ready' && hasRequestedAccess(current, selected, scopes);
+  const prompt = hasAccess && !share ? connectedPrompt() : connectionPrompt(endpoint, scopes, names, listing);
+  const canSetUp = !!providers?.some(p => p.client_id === selected);
+  const directory = isChatGPT ? listing : null;
+  const quickSetup = async () => {
+    if (!client || !canSetUp) return;
+    setCopyFailed(false);
+    // Initiate clipboard access in the click handler, before focus moves.
+    // Only the public endpoint is copied. The AI host owns registration.
+    if (!directory) {
+      try { await navigator.clipboard.writeText(endpoint); }
+      catch { setCopyFailed(true); return; }
+    }
+    try { window.sessionStorage.setItem('neuroclass:connector', selected); } catch { /* Optional UI preference only. */ }
+    window.location.assign(directory || client.page);
+  };
   const copy = async (value: string) => {
     try { await navigator.clipboard.writeText(value); toast.success('Copied.'); }
     catch { toast.error('Could not copy. Select the text manually.'); }
@@ -135,7 +158,14 @@ export function ClaudeOAuthSetup() {
 
   return <Card as="section" className="mt-4" aria-labelledby="direct-oauth">
     <h2 id="direct-oauth" className="text-card text-ink">Connect NeuroClass to AI</h2>
-    <p className="mt-2 text-support text-ink-2">Paste the prompt in Claude or ChatGPT. Approve access when asked. Some apps need you to add NeuroClass once.</p>
+    <div className="mt-3 flex flex-wrap gap-2" aria-label="AI app">
+      {clients.map(c => <Button key={c.id} variant={selected === c.id ? 'primary' : 'outline'} size="sm"
+        onClick={() => { setSelected(c.id); setCopyFailed(false); setPermission('read'); }}>{c.name}</Button>)}
+    </div>
+    <p className="mt-3 text-support text-ink-2">
+      {hasAccess ? 'Access approved in NeuroClass. Paste the prompt in a chat with NeuroClass enabled.' :
+        'Paste the prompt in your AI chat. If the app asks you to add NeuroClass, use the setup option below.'}
+    </p>
     {canManage && <label className="mt-4 flex flex-wrap items-center gap-2 text-support">
       Access
       <select className="max-w-full rounded-control border border-line bg-surface p-2 text-ink" value={mode}
@@ -162,39 +192,36 @@ export function ClaudeOAuthSetup() {
     </div>}
     <div className="mt-4 flex flex-wrap items-center gap-3">
       <Button disabled={share && names === null} onClick={() => void copy(prompt)}>Copy prompt</Button>
-      <a href="https://claude.ai/new" target="_blank" rel="noopener noreferrer" className="text-primary underline text-support">Open Claude</a>
-      <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer" className="text-primary underline text-support">Open ChatGPT</a>
+      {client && <a href={isChatGPT ? 'https://chatgpt.com/' : 'https://claude.ai/new'} target="_blank" rel="noopener noreferrer" className="text-primary underline text-support">Open {client.name}</a>}
     </div>
     <details className="mt-3 text-support">
       <summary className="cursor-pointer">Preview prompt</summary>
       <p className="mt-2 select-all break-words text-ink-2">{prompt}</p>
     </details>
-    <details className="mt-4 text-support">
-      <summary className="cursor-pointer font-medium">If your app asks for a server URL</summary>
-      <code className="my-3 block break-all">{endpoint}</code>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" onClick={() => void copy(endpoint)}>Copy server URL</Button>
-        {clients.map(c => <Button key={c.id} variant={selected === c.id ? 'primary' : 'outline'} size="sm"
-          onClick={() => setSelected(c.id)}>{c.name}</Button>)}
-      </div>
-      {client && <p className="mt-3">
-        <a className="text-primary underline" href={isChatGPT && listing ? listing : client.page} target="_blank" rel="noopener noreferrer">
-          Open {isChatGPT ? (listing ? 'NeuroClass in ChatGPT' : 'ChatGPT Plugins') : 'Claude Connectors'}
-        </a>
-        {isChatGPT && listing ? ' and enable NeuroClass.' :
-          isChatGPT ? ' → + → Add custom MCP server. Paste the URL and choose OAuth.' :
-          ' → Add custom connector. Paste the URL and choose OAuth.'}
-        {' '}Approve in NeuroClass. If the option is missing, check your workspace permissions.
-      </p>}
-      {providers && providers.length > 0 && !providers.some(p => p.client_id === selected) &&
-        <p className="mt-2" role="alert">{client?.name} is disabled on this server.</p>}
-      {client && <details className="mt-3">
+    {providers && !providers.length && <p className="mt-3 text-support" role="status">
+      Live setup could not be verified. <Button variant="outline" size="sm" onClick={() => setRetry(n => n + 1)}>Retry</Button>
+    </p>}
+    {providers && providers.length > 0 && !canSetUp && <p className="mt-3 text-support" role="alert">{client?.name} is disabled on this server.</p>}
+    {client && canSetUp && <details key={selected + String(hasAccess)} open={!hasAccess} className="mt-4 text-support">
+      <summary className="cursor-pointer font-medium">{hasAccess ? 'Set up another workspace' : 'First time using ' + client.name + '?'}</summary>
+      <p className="my-2 text-ink-2">
+        {directory ? 'Open the listing, install NeuroClass and approve access.' :
+          isChatGPT ? 'Choose + → Add custom MCP server if available. Paste the copied URL and choose OAuth. Your workspace may limit this option.' :
+          'Choose Add custom connector, paste the copied URL and continue with OAuth. Claude Free allows one custom connector.'}
+        {' '}Return here after approval.
+      </p>
+      <Button size="sm" variant="outline" onClick={() => void quickSetup()}>
+        {directory ? 'Install NeuroClass' : 'Copy URL and open ' + client.name + ' settings'}
+      </Button>
+      {copyFailed && <p className="mt-2" role="alert">Copy the URL below, then <a className="text-primary underline" href={client.page}>open {client.name} settings</a>.</p>}
+      <details key={String(copyFailed)} open={copyFailed} className="mt-3">
         <summary className="cursor-pointer">Advanced settings</summary>
+        <code className="my-2 block select-all break-all">{endpoint}</code>
         <p>Use the app’s published identity or automatic registration. If needed, use public ID <code>{client.id}</code> with no secret. Never paste a token into chat.</p>
         <p>Streamable HTTP · PKCE S256 · <code className="break-words">{scopes.join(' ')}</code></p>
         <a href={client.help} className="text-primary underline" target="_blank" rel="noopener noreferrer">Official help</a>
-      </details>}
-    </details>
+      </details>
+    </details>}
     <details className="mt-4 text-support">
       <summary className="cursor-pointer font-medium">Manage connections</summary>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
