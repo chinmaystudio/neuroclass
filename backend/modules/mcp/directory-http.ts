@@ -200,7 +200,11 @@ async function directoryMcpBounded(request:Request){
   try{resolved=bearer?await mcpPhase('authentication',MCP_BUDGETS.authMs,()=>resolveDirectoryGrant(bearer,c.resource)):null}catch{return jsonResponse({error:'temporarily_unavailable'},503,{...cors,'Retry-After':'5'})}
   const policy = resolved && oauthClients().find(client => client.id === resolved.clientId);
   const grant=resolved && policy ? {...resolved,scopes:resolved.scopes.filter(s=>policy.scopes.includes(s))}:null;
-  if(!grant?.scopes.length)return jsonResponse({error:'unauthorized'},401,{...cors,'WWW-Authenticate':'Bearer resource_metadata="'+c.metadata+'", scope="'+READ_SCOPES.join(' ')+'"'});
+  // Do not force read-only scopes in the initial challenge. MCP clients
+  // prefer the challenge scope over protected-resource metadata, so this
+  // would prevent a teacher from ever being offered the optional scopes.
+  // Discovery advertises capabilities; consent and role checks grant them.
+  if(!grant?.scopes.length)return jsonResponse({error:'unauthorized'},401,{...cors,'WWW-Authenticate':'Bearer resource_metadata="'+c.metadata+'"'});
   if(request.method==='GET')return jsonResponse({error:'method_not_allowed'},405,{...cors,Allow:'POST, OPTIONS'});
   try{
     rateLimit('directory-mcp:'+grant.user.id,60,60_000);

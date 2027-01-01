@@ -106,6 +106,24 @@ describe('disabled by default and Claude OAuth HTTP endpoints',()=>{
    expect((await exchangeToken(mk('grant_type=client_credentials'))).status).toBe(400);
    expect((await exchangeToken(mk(form))).status).toBe(200);
  });
+ it('uses protected-resource discovery instead of a read-only initial challenge',async()=>{
+   vi.stubEnv('NEUROCLASS_DIRECTORY_DRAFTS_ENABLED','false');
+   for(const enabled of ['false','true']){
+     vi.stubEnv('NEUROCLASS_DIRECTORY_TEACHER_ENABLED',enabled);
+     const response=await directoryMcp(new Request(resource,{method:'POST',body:'{}'}));
+     expect(response.status).toBe(401);
+     const challenge=response.headers.get('www-authenticate')!;
+     expect(challenge).toBe('Bearer resource_metadata="'+issuer+'/.well-known/oauth-protected-resource/api/mcp/directory"');
+     // The MCP scope selection strategy prefers the challenge, then metadata.
+     const supported=(await resourceMetadata().json()).scopes_supported;
+     const scope=/(?:^|,\s*)scope="([^"]+)"/.exec(challenge)?.[1]??supported.join(' ');
+     const authorization=beginAuthorization(new Request(issuer+'/api/mcp/oauth/authorize?'+new URLSearchParams({...query,scope})));
+     expect(authorization.status).toBe(303);
+     const offered=new URL(authorization.headers.get('location')!).searchParams.get('scope');
+     expect(offered).toBe(enabled==='true'?'classrooms:read assessments:read teacher:manage teacher:records':'classrooms:read assessments:read');
+   }
+   expect(issueDirectoryCode).not.toHaveBeenCalled();
+ });
  it('challenges unauthenticated clients and filters tool discovery by granted scopes',async()=>{
    const unauth=await directoryMcp(new Request(resource,{method:'POST',body:'{}'}));
    expect(unauth.status).toBe(401);expect(unauth.headers.get('www-authenticate')).toContain('resource_metadata');
