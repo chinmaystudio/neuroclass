@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'vite';
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)(process.env.NC_PLAYWRIGHT_PATH || 'playwright-core');
+process.env.VITE_SUPABASE_URL='https://auth-fixture.invalid';
+process.env.VITE_SUPABASE_PUBLISHABLE_KEY='synthetic-public';
+process.env.VITE_API_URL='https://backend-fixture.invalid';
+const server=await createServer({mode:'test',server:{host:'127.0.0.1',port:0,hmr:false},logLevel:'error'});
+let browser;
+try {
+  await server.listen();
+  const base='http://127.0.0.1:'+server.httpServer.address().port;
+  browser=await chromium.launch({channel:process.env.NC_PLAYWRIGHT_CHANNEL||'chrome',headless:true});
+  const context=await browser.newContext({viewport:{width:390,height:844}});
+  await context.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
+  const page=await context.newPage();
+  page.setDefaultTimeout(120000);
+  page.setDefaultNavigationTimeout(120000);
+  await page.goto(base,{waitUntil:'domcontentloaded'});
+  await page.getByRole('heading',{name:"What's new in NeuroClass"}).waitFor();
+  await page.getByRole('link',{name:'View release notes',exact:true}).click();
+  await page.waitForURL('**/release-notes');
+  await page.getByRole('heading',{name:'Assessments and test creation'}).waitFor();
+  assert.equal(await page.getByRole('link',{name:'View release notes',exact:true}).count(),0);
+  await page.goto(base,{waitUntil:'domcontentloaded'});
+  await page.getByRole('link',{name:'Release notes',exact:true}).waitFor();
+  assert.equal(await page.getByRole('link',{name:'View release notes',exact:true}).count(),0);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('neuroclass:release-note:2027-01-02-web')),'seen');
+  console.log('PASS visible release notice, open notes, versioned dismissal, permanent link, mobile viewport');
+}finally{await browser?.close();await server.close();}
