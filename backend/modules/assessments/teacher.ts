@@ -114,6 +114,9 @@ export async function updateTest(testId: string, user: AuthedUser, raw: unknown)
   if (meta.scheduledStart !== undefined) patch.scheduled_start = meta.scheduledStart;
   if (meta.scheduledEnd !== undefined) patch.scheduled_end = meta.scheduledEnd;
   if (meta.config !== undefined) patch.config = meta.config;
+  if (started && meta.security && (meta.security.requireFullscreen !== readSecurity(test.security).requireFullscreen ||
+      meta.security.fullscreenExitPolicy !== readSecurity(test.security).fullscreenExitPolicy))
+    throw conflict('The fullscreen rules cannot change after an attempt starts.');
   if (started && meta.security && meta.security.singleDevice !== readSecurity(test.security).singleDevice)
     throw conflict('The writing session policy cannot change after attempts start.');
   if (meta.security !== undefined) {

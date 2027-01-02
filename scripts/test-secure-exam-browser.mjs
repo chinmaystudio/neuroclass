@@ -32,10 +32,11 @@ try {
       const testId='04000000-0000-4000-8000-000000000000';
       const attemptId=mode==='save'?'03000000-0000-4000-8000-000000000000':'attempt-'+mode;
       const started=Date.now(), expires=started+(mode==='timeout'?4000:180000);
-      let running=mode!=='fullscreen';
+      const fullscreen=['fullscreen','warn','auto','auto-offline'].includes(mode);
+      let running=!fullscreen;
       function state(){
         const status=a.terminal?'evaluated':running?'in_progress':'calibrating';
-        return {...(mode==='forward'?{forward:{position:a.pos||0,total:2,previousAnswered:a.pos||0}}:{}),attempt:{id:attemptId,status,attemptNumber:1,startedAt:new Date(started).toISOString(),expiresAt:running?new Date(expires).toISOString():null,identityStatus:'not_required',consentAt:null,warningCount:0},serverTime:new Date().toISOString(),test:{id:testId,title:'QA fixture',durationMinutes:3,totalMarks:1,examMode:'standard',allowBackNavigation:mode!=='forward',security:{...DEFAULT_SECURITY,fullscreenExitPolicy:'pause',requireFullscreen:mode==='fullscreen'}},questions:running?[{id:a.pos?'q2':'q',type:'short_answer',prompt:a.pos?'Final prompt':'Type a response',marks:1,negativeMarks:0,options:[]}]:[],answers:{}};
+        return {...(mode==='forward'?{forward:{position:a.pos||0,total:2,previousAnswered:a.pos||0}}:{}),attempt:{id:attemptId,status,attemptNumber:1,startedAt:new Date(started).toISOString(),expiresAt:running?new Date(expires).toISOString():null,identityStatus:'not_required',consentAt:null,warningCount:0},serverTime:new Date().toISOString(),test:{id:testId,title:'QA fixture',durationMinutes:3,totalMarks:1,examMode:'standard',allowBackNavigation:mode!=='forward',security:{...DEFAULT_SECURITY,fullscreenExitPolicy:mode.startsWith('auto')?'auto_submit':mode==='warn'?'flag':'pause',requireFullscreen:fullscreen}},questions:running?[{id:a.pos?'q2':'q',type:'short_answer',prompt:a.pos?'Final prompt':'Type a response',marks:1,negativeMarks:0,options:[]}]:[],answers:{}};
       }
       if(mode==='timeout')a.offline=true;
       api.post=async(path,body)=>{
@@ -43,6 +44,13 @@ try {
         if(path.endsWith('/advance')){a.pos=1;return state();}
         if(path.endsWith('/begin')){a.beginPayload=body;running=true;return state();}
         if(path.endsWith('/heartbeat')){if(a.offline)throw new ApiRequestError('Fixture network error',0);return {status:state().attempt.status,serverTime:new Date().toISOString(),expiresAt:state().attempt.expiresAt,identityStatus:'not_required'};}
+        if(path.endsWith('/events') && mode.startsWith('auto') && body.events.some(e=>e.type==='fullscreen_exit')){
+          const event=body.events.find(e=>e.type==='fullscreen_exit');
+          (a.exits??=[]).push(event.eventKey);
+          if(a.offline)throw new ApiRequestError('Fixture network error',0);
+          a.terminal=true;
+          return {status:'auto_submitted',submissionSource:'fullscreen_exit',receipt:{attemptId,id:'exit-receipt',submittedAt:new Date().toISOString(),revisions:{q:a.revision}}};
+        }
         if(path.endsWith('/submit')){a.submitCalls++;if(a.offline)throw new ApiRequestError('Fixture network error',0);a.terminal=true;return {status:'evaluated',resultsReleased:false,receipt:{attemptId,id:'receipt',submittedAt:new Date().toISOString(),revisions:{q:a.revision}}};}
         return {};
       };
@@ -64,6 +72,32 @@ try {
     // This URL is parsed locally by the policy module. It is never opened.
     assert.equal(validateMarker('https://neuroclass.pages.dev/student/exam/'+state.testId,state)?.complete,expectedComplete);
   };
+  const teacher=await context.newPage();
+  await teacher.goto(base+'/exam-fixture');
+  await teacher.evaluate(async()=>{
+    const React=await import('/node_modules/.vite/deps/react.js');
+    const ReactDOM=await import('/node_modules/.vite/deps/react-dom_client.js');
+    const {TestEditor}=await import('/frontend/features/tests/TestEditor.tsx');
+    const {FeedbackProvider}=await import('/frontend/components/ui/Overlay.tsx');
+    const {api}=await import('/frontend/features/lms/api.ts');
+    const root=document.createElement('div');document.body.append(root);
+    const detail={id:'t',title:'Exam fixture',durationMinutes:15,examMode:'standard',questions:[],
+      security:{requireFullscreen:true,requireCamera:false,requireIdentityVerification:false,liveProctoring:false}};
+    api.get=async()=>detail;
+    api.patch=async(_,payload)=>{window.savedPolicy=payload.security;Object.assign(detail,payload);return detail;};
+    const el=React.default.createElement;
+    (ReactDOM.createRoot??ReactDOM.default.createRoot)(root).render(
+      el(FeedbackProvider,null,el(TestEditor,{classroomId:'test',testId:'t',onClose:()=>{}})));
+  });
+  await teacher.getByRole('button',{name:/Security & proctoring/}).click({timeout:15000});
+  const policy=teacher.getByRole('combobox',{name:'When a student exits full screen'});
+  assert.equal(await policy.inputValue({timeout:5000}),'flag');
+  await policy.selectOption('auto_submit');
+  await teacher.getByRole('button',{name:'Save & continue'}).click({timeout:5000});
+  await teacher.waitForFunction(()=>window.savedPolicy?.fullscreenExitPolicy==='auto_submit',undefined,{timeout:5000});
+  assert.equal(await teacher.evaluate(()=>window.savedPolicy.liveProctoring),false);
+  await teacher.close();
+  console.log('PASS teacher can choose automatic submission without enabling camera monitoring');
   const forward=await fixture('forward');
   await forward.getByRole('heading',{name:'Type a response'}).waitFor();
   await forward.getByRole('button',{name:'Next',exact:true}).click();
@@ -81,6 +115,37 @@ try {
   await fs.getByRole('button',{name:'Back to full screen'}).click();
   await fs.getByRole('heading',{name:'Return to full screen'}).waitFor({state:'hidden'});
   await fs.close();
+  for (const mode of ['warn','auto','auto-offline']) {
+    const page=await fixture(mode);
+    await page.getByRole('button',{name:'Continue'}).click();
+    await page.getByRole('button',{name:'Enter full screen & start'}).click();
+    await page.getByRole('heading',{name:'Type a response'}).waitFor();
+    await page.waitForFunction(()=>document.documentElement.dataset.neuroclassExamFullscreen==='true');
+    await page.getByRole('textbox',{name:'Your answer'}).fill('final edit');
+    if(mode==='auto-offline') await page.evaluate(()=>{window.fixture.offline=true;});
+    await page.evaluate(()=>document.exitFullscreen());
+    if(mode==='warn'){
+      await page.getByRole('button',{name:'Return to full screen',exact:true}).waitFor();
+      assert.equal(await page.getByRole('textbox',{name:'Your answer'}).isEditable(),true);
+      assert.equal(await page.evaluate(()=>window.fixture.terminal),false);
+    } else {
+      if(mode==='auto-offline'){
+        await page.getByRole('heading',{name:/Waiting for automatic submission/}).waitFor();
+        assert.equal(await page.getByRole('textbox').count(),0);
+        assert.equal(await page.evaluate(()=>window.fixture.terminal),false);
+        await page.evaluate(()=>{window.fixture.offline=false; window.dispatchEvent(new Event('online'));});
+      }
+      await page.getByRole('heading',{name:'Exam submitted'}).waitFor();
+      await page.getByText('exit-receipt').waitFor();
+      const a=await page.evaluate(()=>window.fixture);
+      assert.equal(a.revision,1);
+      assert.equal(new Set(a.exits).size,1);
+      assert.equal(a.submitCalls,0);
+      if(mode==='auto-offline')assert.ok(a.exits.length>=2);
+    }
+    await page.close();
+  }
+  console.log('PASS warning, pause, automatic fullscreen submission, final save and offline retry');
   const save=await fixture('save');
   await save.getByRole('textbox',{name:'Your answer'}).waitFor();
   await save.waitForFunction(()=>document.documentElement.dataset.neuroclassExamPhase==='exam');

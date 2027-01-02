@@ -210,7 +210,21 @@ export const TestEditor: React.FC<Props> = ({ classroomId, testId: initialId, on
           <div className="grid gap-3 md:grid-cols-2">
             <Toggle disabled={locked} checked={!!sec.singleDevice} onChange={(v) => setSec({ singleDevice: v })} label="One active browser session" description="Requires the web portal. Approve transfers from Live monitor. Coding questions need both a sample and a hidden case." />
               <Toggle checked={!!sec.watermark} onChange={(v) => setSec({ watermark: v })} label="Anonymous exam watermark" description="Display an attempt code without a name or email address." />
-              <Toggle checked={sec.requireFullscreen} onChange={(v) => setSec({ requireFullscreen: v })} label="Full-screen exam" description="Starts in full screen and records exits." />
+              <Toggle disabled={locked} checked={sec.requireFullscreen} onChange={(v) => setSec({ requireFullscreen: v })} label="Full-screen exam" description="Require full screen when the student starts." />
+            {sec.requireFullscreen && <div className="space-y-2">
+              <Field label="When a student exits full screen">
+                <select aria-label="When a student exits full screen" disabled={locked} value={sec.fullscreenExitPolicy}
+                  onChange={(e) => setSec({ fullscreenExitPolicy: e.target.value as SecurityConfig['fullscreenExitPolicy'] })} className={inputClass}>
+                  <option value="flag">Warn and continue</option>
+                  <option value="pause">Pause until they return</option>
+                  <option value="auto_submit">Auto-submit the exam</option>
+                </select>
+              </Field>
+              <p className="text-xs text-ink-2">{sec.fullscreenExitPolicy === 'auto_submit'
+                ? 'The first recorded exit ends the attempt, even if accidental. Only answers saved on the server count.'
+                : sec.fullscreenExitPolicy === 'pause' ? 'The questions stay covered until full screen returns. The timer keeps running.'
+                : 'Show a warning, record the exit and let the student continue.'}</p>
+            </div>}
             <Toggle checked={sec.tabSwitchDetection} onChange={(v) => setSec({ tabSwitchDetection: v })} label="Record tab and window switches" />
             <Toggle checked={sec.blockClipboard} onChange={(v) => setSec({ blockClipboard: v })} label="Block copy, paste and drag-and-drop" description="Restricts clipboard events in the question area and editor. Allow exceptions for assistive input." />
             <Toggle checked={sec.requireCamera} onChange={(v) => setSec({ requireCamera: v })} label="Require camera" />
@@ -232,10 +246,9 @@ export const TestEditor: React.FC<Props> = ({ classroomId, testId: initialId, on
                 <Field label="Alert me after warnings"><input type="number" min={1} max={50} value={sec.warningEscalationThreshold} onChange={(e) => setSec({ warningEscalationThreshold: Number(e.target.value) })} className={inputClass} /></Field>
                 <Field label="Keep proctoring records (days)"><input type="number" min={1} max={365} value={sec.evidenceRetentionDays} onChange={(e) => setSec({ evidenceRetentionDays: Number(e.target.value) })} className={inputClass} /></Field>
               </div>
-              <div className="grid gap-3 md:grid-cols-3">
+              <div className="grid gap-3 md:grid-cols-2">
                 <Field label="If the face service is down"><select value={sec.proctoringFailurePolicy} onChange={(e) => setSec({ proctoringFailurePolicy: e.target.value as SecurityConfig['proctoringFailurePolicy'] })} className={inputClass}><option value="warn">Let students continue, review later</option><option value="manual_review">Continue and flag for manual review</option><option value="block">Block until verified</option></select></Field>
                 <Field label="If the camera disconnects"><select value={sec.cameraDisconnectPolicy} onChange={(e) => setSec({ cameraDisconnectPolicy: e.target.value as SecurityConfig['cameraDisconnectPolicy'] })} className={inputClass}><option value="flag">Record it and continue</option><option value="pause">Block the screen until reconnected</option></select></Field>
-                <Field label="If full screen is exited"><select value={sec.fullscreenExitPolicy} onChange={(e) => setSec({ fullscreenExitPolicy: e.target.value as SecurityConfig['fullscreenExitPolicy'] })} className={inputClass}><option value="flag">Record and ask to return</option><option value="pause">Record and block until return</option></select></Field>
               </div>
               <p className="text-xs leading-5 text-ink-2">Warnings are review signals for you. They never fail a student automatically. Browser monitoring cannot see other devices or everything on a computer.</p>
             </div>

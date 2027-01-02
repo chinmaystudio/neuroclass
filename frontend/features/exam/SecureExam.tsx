@@ -53,7 +53,8 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
   const submittingRef = useRef(false);
   const beginningRef = useRef(false);
   const [beginning, setBeginning] = useState(false);
-  const submitRef = useRef<(source: 'student' | 'timeout') => Promise<void>>(async () => {});
+  const pendingExit = useRef<string | null>(null);
+  const submitRef = useRef<(source: 'student' | 'timeout' | 'fullscreen_exit') => Promise<void>>(async () => {});
   const answersRef = useRef(answers);
   answersRef.current = answers;
   useEffect(() => {
@@ -67,6 +68,8 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
 
   const attemptId = state?.attempt.id ?? null;
   const security = state?.test.security;
+  const autoExit = security?.requireFullscreen && security.fullscreenExitPolicy === 'auto_submit';
+  const exitKey = 'neuroclass:pending-exit:' + attemptId + ':' + (state?.attempt.recoveryScope ?? '');
   const needsCamera = Boolean(security?.requireCamera || security?.liveProctoring || security?.requireIdentityVerification);
 
   const proctor = useExamProctoring({
@@ -91,6 +94,8 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
     const status = result?.status ?? state.attempt.status;
     const terminal = ['submitted', 'auto_submitted', 'evaluated', 'flagged'].includes(status);
     const values = {
+      neuroclassExamFullscreen: String(Boolean(security?.requireFullscreen)),
+      neuroclassExamExpiresAt: state.attempt.expiresAt ?? '',
       neuroclassExamGuard: 'v1', neuroclassExamTest: testId, neuroclassExamAttempt: attemptId,
       neuroclassExamPhase: phase === 'awaiting_confirmation' ? 'unconfirmed'
         : phase === 'done' && !confirmed ? (terminal ? 'terminal-review' : 'unconfirmed') : phase,
@@ -108,6 +113,18 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
     setOffset(new Date(s.serverTime).getTime() - Date.now());
     if (['submitted', 'auto_submitted', 'evaluated', 'flagged'].includes(s.attempt.status)) { finishedRef.current = true; setResult({ receipt: s.attempt.receipt }); setPhase('done'); return; }
     if (s.attempt.status === 'in_progress') {
+      const sec = s.test.security;
+      if (sec.requireFullscreen && sec.fullscreenExitPolicy === 'auto_submit') {
+        try {
+          const key = 'neuroclass:pending-exit:' + s.attempt.id + ':' + (s.attempt.recoveryScope ?? '');
+          const pending = localStorage.getItem(key);
+          if (pending) {
+            pendingExit.current = pending;
+            setPhase('awaiting_confirmation');
+            return;
+          }
+        } catch { /* Storage may be unavailable. The open page also retains the signal. */ }
+      }
       setPhase('exam');
       const merged: Record<string, { response: unknown; markedForReview: boolean }> = {};
       for (const q of s.questions) {
@@ -183,7 +200,7 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
 
   useEffect(() => {
     if (phase !== 'awaiting_confirmation') return;
-    const retry = () => { if (navigator.onLine) void submitRef.current('timeout'); };
+    const retry = () => { if (navigator.onLine) void submitRef.current(pendingExit.current ? 'fullscreen_exit' : 'timeout'); };
     window.addEventListener('online', retry);
     const timer = window.setInterval(retry, 5000);
     return () => { window.removeEventListener('online', retry); window.clearInterval(timer); };
@@ -200,10 +217,21 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
     if (phase !== 'exam' || !security) return;
     const onVisibility = () => { if (document.hidden && security.tabSwitchDetection) proctor.record({ type: 'tab_hidden' }); };
     const onBlur = () => { if (!document.hidden && security.tabSwitchDetection) proctor.record({ type: 'window_blur' }, false); };
+    let wasFullscreen = Boolean(document.fullscreenElement);
     const onFs = () => {
       const fs = Boolean(document.fullscreenElement);
       setIsFullscreen(fs);
-      if (!fs && security.requireFullscreen) proctor.record({ type: 'fullscreen_exit' });
+      const exited = wasFullscreen && !fs;
+      wasFullscreen = fs;
+      if (!exited || !security.requireFullscreen || finishedRef.current || submittingRef.current) return;
+      if (security.fullscreenExitPolicy !== 'auto_submit') {
+        proctor.record({ type: 'fullscreen_exit' });
+        return;
+      }
+      // Freeze input now. Keep only the event ID for reconnect/reload, never the paper.
+      pendingExit.current ??= crypto.randomUUID();
+      try { localStorage.setItem(exitKey, pendingExit.current); } catch { /* Retry in this tab. */ }
+      void submitRef.current('fullscreen_exit');
     };
     const onOnline = () => { setOnline(true); proctor.record({ type: 'network_online' }, false); };
     const onOffline = () => { setOnline(false); proctor.record({ type: 'network_offline' }, false); };
@@ -303,13 +331,14 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
     setAnswers(next);
   };
 
-  async function submit(source: 'student' | 'timeout') {
+  async function submit(source: 'student' | 'timeout' | 'fullscreen_exit') {
     if (!attemptId || submittingRef.current || finishedRef.current) return;
     submittingRef.current = true;
     setPhase('submitting');
     setConfirmSubmit(false);
     setError(null);
-    const timedOut = () => source === 'timeout' || (expiresAt !== null && Date.now() + offset >= expiresAt);
+    const forced = Boolean(pendingExit.current);
+    const timedOut = () => forced || source === 'timeout' || (expiresAt !== null && Date.now() + offset >= expiresAt);
     const terminal = (status: string) => ['submitted', 'auto_submitted', 'evaluated', 'flagged'].includes(status);
     const finish = (res: any) => {
       finishedRef.current = true;
@@ -320,6 +349,18 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
       setPhase('done');
     };
     try {
+      if (forced) {
+        // Give the current edit a bounded chance to reach the server first.
+        // Failed saves cannot turn a required submission into a voluntary one.
+        await Promise.race([queue.flush().catch(() => false), new Promise(resolve => window.setTimeout(resolve, 3000))]);
+        const res = await api.post<any>('attempts/' + attemptId + '/events', {
+          events: [{ type: 'fullscreen_exit', eventKey: pendingExit.current }],
+        }, { keepalive: true });
+        if (!terminal(res?.status) || res?.receipt?.attemptId !== attemptId)
+          throw new Error('Waiting for the server to confirm automatic submission.');
+        finish(res);
+        return;
+      }
       const saved = await queue.flush();
       if (!saved || queue.hasPending()) {
         if (timedOut()) {
@@ -345,6 +386,11 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
     } finally { submittingRef.current = false; }
   }
   submitRef.current = submit;
+  useEffect(() => {
+    if (phase === 'done' && result?.receipt?.attemptId === attemptId) {
+      try { localStorage.removeItem(exitKey); } catch { /* Storage may be disabled. */ }
+    }
+  }, [phase, attemptId, exitKey, result]);
 
   const exit = () => {
     proctor.stopCamera();
@@ -385,7 +431,7 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
   const flagged = questions.filter((q) => answers[q.id]?.markedForReview).length;
   const lowTime = remaining !== null && remaining < 5 * 60_000;
   const fullscreenMissing = phase === 'exam' && security?.requireFullscreen && !isFullscreen;
-  const fullscreenBlocked = fullscreenMissing && security?.fullscreenExitPolicy === 'pause';
+  const fullscreenBlocked = fullscreenMissing && (autoExit || security?.fullscreenExitPolicy === 'pause');
   const cameraBlocked = phase === 'exam' && needsCamera && security?.cameraDisconnectPolicy === 'pause' && ['disconnected', 'blocked'].includes(proctor.cameraStatus);
   const identityReady = !security?.requireIdentityVerification || identity.status === 'ok' || identity.canProceed;
   const cameraReady = !needsCamera || proctor.cameraStatus === 'active';
@@ -439,7 +485,10 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
           <p className="font-bold">What is monitored during this exam</p>
           <ul className="list-disc space-y-1 pl-5 text-primary">
             <li>The timer is controlled by the server and keeps running if you refresh or lose connection. Only confirmed saves count. Unsent edits can remain on this browser until they sync or expire after 24 hours. Avoid shared browser profiles.</li>
-            {security?.requireFullscreen && <li>The exam runs in full-screen mode. Leaving full screen is recorded.</li>}
+            {security?.requireFullscreen && <li>{autoExit
+              ? <strong>Leaving full screen after the exam starts automatically submits your saved answers, even on an accidental exit.</strong>
+              : security.fullscreenExitPolicy === 'pause' ? 'Leaving full screen covers the questions until you return. The timer keeps running.'
+              : 'Leaving full screen shows a warning and records the exit. You can continue.'}</li>}
             {security?.tabSwitchDetection && <li>Switching tabs or windows is recorded.</li>}
             {security?.blockClipboard && <li>Copy, cut, paste and dragging are restricted in questions, answer fields and the editor.</li>}
             {needsCamera && <li>Your camera is used {security?.liveProctoring ? 'to check that you are present and facing the screen, using a face model that runs on your device; only numeric signals such as face count and head angle are sent to the server' : 'during the exam'}. Video is not recorded or uploaded.</li>}
@@ -479,7 +528,7 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
               <Step done={identity.status === 'ok' || Boolean(identity.canProceed)} label="Identity" detail={identity.message ?? 'Look straight at the camera in good light, with only you in view.'} tone={identity.status === 'failed' && !identity.canProceed ? 'error' : undefined}
                 action={identity.status !== 'ok' ? <Button size="sm" variant="secondary" loading={identity.status === 'checking'} disabled={!cameraReady} onClick={() => void verifyIdentity()} icon={<ShieldCheck size={13} />}>{identity.status === 'failed' ? 'Try again' : 'Verify'}</Button> : null} />
             )}
-            <Step done={!security?.requireFullscreen || isFullscreen} label="Full screen" detail={security?.requireFullscreen ? 'The exam opens in full screen when you start.' : 'Not required'} />
+            <Step done={!security?.requireFullscreen || isFullscreen} label="Full screen" detail={security?.requireFullscreen ? (autoExit ? 'Leaving full screen after starting automatically submits the exam.' : 'The exam opens in full screen when you start.') : 'Not required'} />
             <Step done={online} label="Connection" detail={online ? 'Online' : 'You are offline. Reconnect before starting the exam.'} />
           </ol>
         </div>
@@ -496,8 +545,8 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
   if (phase === 'awaiting_confirmation') return (
     <Shell><div className="mx-auto max-w-lg space-y-5 p-8 text-center">
       <WifiOff className="mx-auto text-warning-ink" size={36} />
-      <h1 className="text-2xl font-semibold">Time is up. Waiting for server confirmation.</h1>
-      <p className="text-sm text-ink-2">Keep this exam open and reconnect. Keep this window open while NeuroClass retries unconfirmed answers.</p>
+      <h1 className="text-2xl font-semibold">{pendingExit.current ? 'Full screen exited. Waiting for automatic submission.' : 'Time is up. Waiting for server confirmation.'}</h1>
+      <p className="text-sm text-ink-2">Keep this window open and reconnect. NeuroClass will retry until it can confirm submission.</p>
       <ErrorNote message={error} />
       <p className="text-xs text-warning-ink">{queue.pendingCount} answer(s) not yet confirmed.</p>
       <Button variant="student" onClick={() => void submit('timeout')}>Retry confirmation now</Button>
@@ -509,6 +558,7 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
       <div className="mx-auto max-w-lg space-y-5 p-8 text-center">
         {phase === 'submitting' ? <Loader2 className="mx-auto animate-spin text-primary" size={36} /> : <CheckCircle2 className="mx-auto text-success-ink" size={40} />}
         <h1 className="text-2xl font-semibold">{phase === 'submitting' ? 'Submitting your answers…' : 'Exam submitted'}</h1>
+        {phase === 'done' && (pendingExit.current || result?.submissionSource === 'fullscreen_exit') && <p className="text-sm text-ink-2">Your exam was automatically submitted after you left full screen.</p>}
         {phase === 'done' && result?.receipt && <p className="break-all text-sm text-ink-2">Receipt <code>{result.receipt.id}</code><br />{new Date(result.receipt.submittedAt).toLocaleString()} · {Object.keys(result.receipt.revisions ?? {}).length} saved responses</p>}
         {phase === 'done' && (result?.resultsReleased
           ? <p className="text-lg font-bold">Score: {result.score} / {result.maxScore} <span className="text-ink-2">({result.percentage}%)</span></p>
@@ -592,7 +642,7 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
         <Overlay>
           <AlertTriangle className="mx-auto text-warning-ink" size={32} />
           <h2 className="text-xl font-semibold">{cameraBlocked ? 'Camera disconnected' : 'Return to full screen'}</h2>
-          <p className="text-sm text-ink-2">{cameraBlocked ? 'Reconnect your camera to continue. The timer is still running.' : 'This exam must stay in full screen. Leaving it has been recorded. The timer is still running.'}</p>
+          <p className="text-sm text-ink-2">{cameraBlocked ? 'Reconnect your camera to continue. The timer is still running.' : (autoExit ? 'Resume in full screen. Leaving it again will automatically submit your saved answers.' : 'Return to full screen to continue. The timer is still running.')}</p>
           {cameraBlocked ? <Button variant="student" onClick={() => void proctor.startCamera()} icon={<Camera size={14} />}>Reconnect camera</Button> : <Button variant="student" onClick={() => void enterFullscreen()} icon={<Expand size={14} />}>Back to full screen</Button>}
         </Overlay>
       )}

@@ -76,7 +76,7 @@ export const TestResults: React.FC<{ testId: string; onBack: () => void; initial
                       <td><span className={cn('font-bold', (a.integrityScore ?? 100) < 60 ? 'text-danger-ink' : (a.integrityScore ?? 100) < 85 ? 'text-warning-ink' : 'text-success-ink')}>{a.integrityScore ?? 100}</span></td>
                       <td>{a.warningCount}</td>
                       <td className="text-xs">{a.identityStatus.replace('_', ' ')}</td>
-                      <td className="text-xs text-ink-2">{formatDateTime(a.submittedAt)}{a.submissionSource === 'timeout' ? ' · timed out' : ''}</td>
+                      <td className="text-xs text-ink-2">{formatDateTime(a.submittedAt)}{a.submissionSource === 'fullscreen_exit' ? ' (auto-submitted on fullscreen exit)' : a.submissionSource === 'timeout' ? ' · timed out' : ''}</td>
                       <td className="pr-5 text-right"><Button size="sm" variant="secondary" onClick={() => setReviewing(a.id)}>Review</Button></td>
                     </tr>
                   ))}

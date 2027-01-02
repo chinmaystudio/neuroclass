@@ -1,3 +1,5 @@
+import { processGrade } from '../assessments/grading';
+import { audit } from '../core/access';
 import { z } from 'zod';
 import { conflict, db, dbFail, durableRateLimit, rateLimit, readForm, unavailable, type AuthedUser, ApiError } from '../core/http';
 import { isExpired, readConfig, readSecurity, type Severity } from '../assessments/domain';
@@ -78,9 +80,24 @@ export async function recordEvents(attemptId: string, user: AuthedUser, raw: unk
     const at = e.occurredAt && Math.abs(new Date(e.occurredAt).getTime() - now) < 10 * 60_000 ? e.occurredAt : new Date(now).toISOString();
     return { key: e.eventKey ?? crypto.randomUUID(), warn: spec.warn, event_type: e.type, category: spec.category, severity: spec.severity, source: 'browser', confidence: e.confidence ?? (spec.category === 'vision' ? 0.6 : 1), details: { ...(e.details ?? {}), durationSeconds: e.durationSeconds ?? null }, bbox: e.boxes?.length ? e.boxes : null, occurred_at: at };
   });
-  const integrity = await refreshIntegrity(attempt, test, 0, rows);
   const security = readSecurity(test.security);
-  const pauseRequired = events.some((e) => (e.type === 'camera_disconnected' && security.cameraDisconnectPolicy === 'pause') || (e.type === 'fullscreen_exit' && security.fullscreenExitPolicy === 'pause'));
+  if (attempt.status === 'in_progress' && security.requireFullscreen &&
+      security.fullscreenExitPolicy === 'auto_submit' && events.some(e => e.type === 'fullscreen_exit')) {
+    const { data, error } = await db().rpc('nc_submit_fullscreen_exit', {
+      p_attempt: attempt.id, p_student: user.id, p_writer: user.examWriter ?? null,
+      p_generation: attempt.writer_generation, p_events: rows,
+    });
+    if (error?.code === 'NC003') throw conflict('The exam session changed. Reopen the exam.');
+    if (error) dbFail('submit on fullscreen exit', error);
+    if (data.submitted) {
+      await audit({ actor: user.id, classroomId: test.classroom_id, entityType: 'attempt',
+        entityId: attempt.id, action: 'submit.' + data.submissionSource });
+      await processGrade(attempt.id).catch(() => console.error('[exam] fullscreen submission queued for recovery'));
+    }
+    return { ...data, pauseRequired: false };
+  }
+  const integrity = await refreshIntegrity(attempt, test, 0, rows);
+  const pauseRequired = events.some((e) => (e.type === 'camera_disconnected' && security.cameraDisconnectPolicy === 'pause') || (e.type === 'fullscreen_exit' && security.requireFullscreen && security.fullscreenExitPolicy === 'pause'));
   return { ...integrity, pauseRequired };
 }
 

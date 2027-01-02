@@ -415,6 +415,46 @@ suite('consolidated LMS (integration)', () => {
     });
   });
 
+  it.each([
+    ['flag', true, false], ['pause', true, false],
+    ['auto_submit', false, false], ['auto_submit', true, true],
+  ] as const)('applies fullscreen policy %s only when required (%s)', async (policy, required, shouldEnd) => {
+    const security = { requireFullscreen: required, fullscreenExitPolicy: policy };
+    const draft = await call('POST','classrooms/'+CLASS_A+'/tests',T_A.token,{
+      title:'Fullscreen '+policy, durationMinutes:5, security,
+    });
+    const path='tests/'+draft.body.id;
+    await call('PUT',path+'/questions',T_A.token,[mcq('Screen policy',0,1)]);
+    await call('POST',path+'/publish',T_A.token);
+    const first=(await call('POST',path+'/attempts',S_A.token)).body;
+    const id=first.attempt.id, a='attempts/'+id;
+    const event={events:[{type:'fullscreen_exit',eventKey:crypto.randomUUID()}]};
+    if(required) {
+      expect((await call('POST',a+'/events',S_A.token,{events:[{type:'fullscreen_exit'}]})).body.receipt).toBeUndefined();
+    }
+    const begun=(await call('POST',a+'/begin',S_A.token,{fullscreen:true,visible:true})).body;
+    expect(begun.test.security.fullscreenExitPolicy).toBe(policy);
+    const answer=a+'/answers/'+begun.questions[0].id;
+    expect((await call('PUT',answer,S_A.token,{revision:1,response:{optionIds:['o1']}})).body.saved).toBe(true);
+    expect((await call('POST',a+'/events',S_A.token,{events:[{type:'window_blur'}]})).body.receipt).toBeUndefined();
+    const exit=await call('POST',a+'/events',S_A.token,event);
+    expect(exit.status).toBe(200);
+    const again=await call('POST',a+'/events',S_A.token,event);
+    const resumed=(await call('GET',a,S_A.token)).body;
+    if(shouldEnd) {
+      expect(exit.body).toMatchObject({submitted:true,submissionSource:'fullscreen_exit',status:'auto_submitted',receipt:{attemptId:id,revisions:{[begun.questions[0].id]:1}}});
+      expect(resumed.attempt.receipt.id).toBe(exit.body.receipt.id);
+      expect(again.status).toBe(409);
+      expect((await call('PUT',answer,S_A.token,{revision:2,response:{optionIds:['o2']}})).status).toBe(409);
+      expect((await call('POST',a+'/submit',S_A.token)).body.receipt.id).toBe(exit.body.receipt.id);
+    } else {
+      expect(resumed.attempt.status).toBe('in_progress');
+      expect(exit.body.pauseRequired).toBe(policy==='pause');
+      expect(again.body.warningCount).toBe(exit.body.warningCount);
+      await call('POST',a+'/submit',S_A.token);
+    }
+  });
+
   it('keeps exam evidence under appeal and removes expired events without losing the receipt', async () => {
     const draft = await call('POST','classrooms/'+CLASS_A+'/tests',T_A.token,{
       title:'Retention check', durationMinutes:5,

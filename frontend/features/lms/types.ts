@@ -44,7 +44,7 @@ export type SecurityConfig = {
   singleDevice?: boolean; watermark?: boolean;
   requireCamera: boolean; requireIdentityVerification: boolean; livenessCheck: boolean; requireFullscreen: boolean; tabSwitchDetection: boolean; blockClipboard: boolean;
   liveProctoring: boolean; identityRecheckSeconds: number; proctoringFailurePolicy: 'block' | 'warn' | 'manual_review';
-  cameraDisconnectPolicy: 'flag' | 'pause'; fullscreenExitPolicy: 'flag' | 'pause'; warningEscalationThreshold: number;
+  cameraDisconnectPolicy: 'flag' | 'pause'; fullscreenExitPolicy: 'flag' | 'pause' | 'auto_submit'; warningEscalationThreshold: number;
   thresholds: { lookAwaySeconds: number; headYawDegrees: number; headPitchDegrees: number; faceAbsentSeconds: number; multiFaceSeconds: number; cooldownSeconds: number };
   evidenceRetentionDays: number;
 };

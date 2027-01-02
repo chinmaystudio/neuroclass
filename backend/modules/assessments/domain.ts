@@ -176,7 +176,7 @@ export const securityConfigSchema = z.object({
   identityRecheckSeconds: z.number().int().min(30).max(1800).default(180),
   proctoringFailurePolicy: z.enum(['block', 'warn', 'manual_review']).default('warn'),
   cameraDisconnectPolicy: z.enum(['flag', 'pause']).default('flag'),
-  fullscreenExitPolicy: z.enum(['flag', 'pause']).default('flag'),
+  fullscreenExitPolicy: z.enum(['flag', 'pause', 'auto_submit']).default('flag'),
   warningEscalationThreshold: z.number().int().min(1).max(50).default(5),
   thresholds: z.object({
     lookAwaySeconds: z.number().min(1).max(60).default(4),
