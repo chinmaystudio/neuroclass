@@ -11,7 +11,7 @@ process.env.VITE_SUPABASE_PUBLISHABLE_KEY='synthetic-public';
 process.env.VITE_API_URL='https://backend-fixture.invalid';
 const fixture=process.env.NC_INVITE_TEST_FIXTURE || await mkdtemp(join(tmpdir(),'nc-classroom-invite-'));
 if(!process.env.NC_INVITE_TEST_FIXTURE)await build({mode:'test',build:{outDir:fixture,emptyOutDir:false},logLevel:'error'});
-const browser=await chromium.launch({channel:'chrome',headless:true,args:['--disable-background-networking']});
+const browser=await chromium.launch({channel:'chrome',headless:true,args:['--disable-background-networking','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const uid='00000000-0000-4000-8000-000000000073', cid='00000000-0000-4000-8000-000000000074', exp=Math.floor(Date.now()/1000)+3600;
 const classroom={id:cid,name:'Synthetic QA Classroom',code:'QA1234',user_id:uid,status:'Active'};
 const other={...classroom,id:'00000000-0000-4000-8000-000000000075',name:'Other QA Classroom',code:'QA5678'};
@@ -20,13 +20,15 @@ const token=encode({alg:'HS256',typ:'JWT'})+'.'+encode({sub:uid,exp,iat:exp-3600
 const user={id:uid,email:'synthetic@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{provider:'email'},user_metadata:{full_name:'Synthetic QA'},identities:[],created_at:'2026-11-01T00:00:00Z'};
 const session={access_token:token,refresh_token:'synthetic-refresh',expires_at:exp,expires_in:3600,token_type:'bearer',user};
 const url=origin+'/student/invite#join=QA1234';
-let rpc=0;
+let rpc=0, faceUploads=0;
 try{
-  for(const scenario of ['signed-out','invalid','student','teacher','share','email-sign-in','callback-resume','enrollment']){
+  for(const scenario of ['signed-out','invalid','student','teacher','share','email-sign-in','callback-resume','enrollment','enrollment-face-failure']){
+    rpc=0; faceUploads=0;
     const ctx=await browser.newContext({serviceWorkers:'block'});
+    if(scenario==='enrollment-face-failure') await ctx.grantPermissions(['camera'],{origin});
     try{
       const role=scenario==='teacher'||scenario==='share'?'teacher':'student';
-      if(['student','teacher','share','callback-resume','enrollment'].includes(scenario)) await ctx.addInitScript(({session,scenario})=>{
+      if(['student','teacher','share','callback-resume','enrollment','enrollment-face-failure'].includes(scenario)) await ctx.addInitScript(({session,scenario})=>{
         localStorage.setItem('sb-auth-fixture-auth-token',JSON.stringify(session));
         if(scenario==='callback-resume')sessionStorage.setItem('nc-classroom-invite',JSON.stringify({code:'QA1234',expires:Date.now()+600000}));
       },{session,scenario});
@@ -38,6 +40,14 @@ try{
           const mime={'.js':'application/javascript','.css':'text/css','.html':'text/html','.woff2':'font/woff2','.png':'image/png','.svg':'image/svg+xml'}[extname(file)]||'application/octet-stream';
           try{return await r.fulfill({status:200,contentType:mime,body:await readFile(file)})}catch{return r.fulfill({status:404,body:'missing'})}
         }
+        if(u.origin==='https://backend-fixture.invalid' && u.pathname==='/api/students/face-registration') {
+          assert.equal(scenario,'enrollment-face-failure');
+          const headers={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'POST,OPTIONS'};
+          if(method==='OPTIONS') return r.fulfill({status:204,headers});
+          assert.equal(method,'POST');
+          faceUploads++;
+          return r.fulfill({status:503,json:{error:'Synthetic registration failure'},headers});
+        }
         if(u.origin!==auth)return r.abort();
         const headers={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,OPTIONS'};
         const reply=(json,status=200)=>r.fulfill({json,status,headers});
@@ -46,7 +56,7 @@ try{
         if(u.pathname==='/auth/v1/token')return reply(session);
         if(u.pathname==='/rest/v1/users')return reply([{role,role_chosen_at:'2026-01-01T00:00:00Z'}]);
         if(u.pathname==='/rest/v1/classrooms')return reply(u.searchParams.has('id')?[classroom]:[classroom,other]);
-        if(u.pathname.includes('nc_join_classroom')){assert.equal(scenario,'enrollment');assert.equal(r.request().postDataJSON().p_code,'QA1234');rpc++;return reply([{student_id:uid,classroom_id:cid}]);}
+        if(u.pathname.includes('nc_join_classroom')){assert(['enrollment','enrollment-face-failure'].includes(scenario));assert.equal(r.request().postDataJSON().p_code,'QA1234');rpc++;return reply([{student_id:uid,classroom_id:cid}]);}
         return reply([]);
       });
       const page=await ctx.newPage();page.setDefaultTimeout(25000);
@@ -81,6 +91,23 @@ try{
         await page.getByRole('button',{name:'Next Step'}).click(); await page.locator('#classroom-join-code').waitFor({state:'detached'}); await page.getByText('Roll Number / Student ID',{exact:true}).waitFor();
         const fields=page.locator('input[type=text]');await fields.first().fill('Synthetic QA');await fields.nth(1).fill('QA-1');
         await page.getByRole('button',{name:'Join without Face ID'}).click();await page.waitForURL('**/student/classes');assert.equal(rpc,1);
+      }
+      if(scenario==='enrollment-face-failure'){
+        await page.locator('#classroom-join-code').waitFor();
+        await page.getByRole('button',{name:'Next Step'}).click();
+        await page.locator('#classroom-join-code').waitFor({state:'detached'});
+        await page.getByText('Roll Number / Student ID',{exact:true}).waitFor();
+        const fields=page.locator('input[type=text]'); await fields.first().fill('Synthetic QA'); await fields.nth(1).fill('QA-1');
+        await page.getByRole('button',{name:'Set up Face ID'}).click();
+        await page.getByRole('button',{name:'Enable Camera'}).click();
+        await page.waitForFunction(()=>document.querySelector('video')?.readyState >= 2);
+        for(let i=0;i<5;i++) await page.getByRole('button',{name:/Capture Sample/}).click();
+        await page.getByRole('button',{name:'Save Face ID & Join'}).click();
+        await page.getByText('Classroom joined successfully.',{exact:true}).waitFor();
+        assert.equal(rpc,1); assert.equal(faceUploads,1);
+        await page.getByRole('button',{name:'Continue to classroom'}).click();
+        await page.waitForURL('**/student/classes');
+        assert.equal(rpc,1,'optional face failure must not enroll twice');
       }
       await page.goto('about:blank',{waitUntil:'domcontentloaded',timeout:5000}); console.log('PASS '+scenario);
     }finally{let timer; await Promise.race([ctx.close(),new Promise(resolve=>{timer=setTimeout(()=>{console.warn('Disposable context close timed out');resolve()},5000)})]);clearTimeout(timer)}

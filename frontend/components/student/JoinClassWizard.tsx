@@ -28,6 +28,8 @@ export const JoinClassWizard: React.FC<JoinClassWizardProps> = ({ isOpen, onClos
 
   const [isCapturing, setIsCapturing] = useState(false);
   const [isRegistering, setIsRegistering] = useState(false);
+  const [enrollment, setEnrollment] = useState<{ student_id: string; classroom_id: string } | null>(null);
+  const [faceUnconfirmed, setFaceUnconfirmed] = useState(false);
   const joiningRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -96,6 +98,17 @@ export const JoinClassWizard: React.FC<JoinClassWizardProps> = ({ isOpen, onClos
     setError(null);
   };
 
+  const finishJoin = () => {
+    stopCamera();
+    setStudentDetails(prev => ({ ...prev, faceSamples: [] }));
+    setEnrollment(null);
+    setFaceUnconfirmed(false);
+    setError(null);
+    onSuccess();
+    onClose();
+    setStep(1);
+  };
+
   const handleJoinClassroom = async (withFaceId: boolean) => {
     if (joiningRef.current) return;
     if (!user) {
@@ -119,28 +132,37 @@ export const JoinClassWizard: React.FC<JoinClassWizardProps> = ({ isOpen, onClos
       // Joining goes through a database function: it validates the code, links
       // this account and updates the roster count. Students cannot browse
       // classrooms or write roster rows directly.
-      const { data: joined, error: joinErr } = await (supabase as any).rpc('nc_join_classroom', {
-        p_code: joinCode.trim().toUpperCase(),
-        p_name: studentDetails.name.trim(),
-        p_roll_number: studentDetails.rollNumber.trim(),
-        p_phone: studentDetails.phoneNumber || null,
-      });
-      const enrollment = Array.isArray(joined) ? joined[0] : joined;
-      if (joinErr || !enrollment?.student_id) {
-        throw new Error(joinErr?.message || 'Unable to join this classroom. Please try again.');
+      let joinedEnrollment = enrollment;
+      if (!joinedEnrollment) {
+        const { data: joined, error: joinErr } = await (supabase as any).rpc('nc_join_classroom', {
+          p_code: joinCode.trim().toUpperCase(),
+          p_name: studentDetails.name.trim(),
+          p_roll_number: studentDetails.rollNumber.trim(),
+          p_phone: studentDetails.phoneNumber || null,
+        });
+        const record = Array.isArray(joined) ? joined[0] : joined;
+        if (joinErr || !record?.student_id || !record.classroom_id) {
+          throw new Error(joinErr?.message || 'Unable to join this classroom. Please try again.');
+        }
+        joinedEnrollment = { student_id: record.student_id, classroom_id: record.classroom_id };
+        setEnrollment(joinedEnrollment);
       }
 
       if (withFaceId) {
-        const { uploadFaceSamples } = await import('../../services/api/faceRegistration');
-        const blobs = await Promise.all(studentDetails.faceSamples.map(async (dataUrl) => (await fetch(dataUrl)).blob()));
-        await uploadFaceSamples(enrollment.student_id, enrollment.classroom_id, blobs);
+        try {
+          const { uploadFaceSamples } = await import('../../services/api/faceRegistration');
+          const blobs = await Promise.all(studentDetails.faceSamples.map(async (dataUrl) => (await fetch(dataUrl)).blob()));
+          await uploadFaceSamples(joinedEnrollment.student_id, joinedEnrollment.classroom_id, blobs);
+        } catch {
+          // Enrollment committed before the optional upload. Don't report
+          // that it failed, call the join RPC twice, or retain face images.
+          stopCamera();
+          setStudentDetails(prev => ({ ...prev, faceSamples: [] }));
+          setFaceUnconfirmed(true);
+          return;
+        }
       }
-
-      stopCamera();
-      setStudentDetails(prev => ({ ...prev, faceSamples: [] }));
-      onSuccess();
-      onClose();
-      setStep(1);
+      finishJoin();
     } catch (e: any) {
       setError(e.message || 'Enrollment failed.');
     } finally {
@@ -161,9 +183,9 @@ export const JoinClassWizard: React.FC<JoinClassWizardProps> = ({ isOpen, onClos
       >
         <div className="flex justify-between items-center mb-6">
           <div className="flex items-center gap-3">
-            {step > 1 && (
+            {step > 1 && !enrollment && (
               <button 
-                onClick={() => { setError(null); setStep(step - 1); }}
+                disabled={isRegistering} onClick={() => { setError(null); setStep(step - 1); }}
                 className="p-2 rounded-full hover:bg-surface-2 text-ink-2 hover:text-ink transition-colors"
                 title="Go Back"
               >
@@ -173,7 +195,7 @@ export const JoinClassWizard: React.FC<JoinClassWizardProps> = ({ isOpen, onClos
             <h3 className="text-2xl font-bold tracking-tight text-ink ">Join Classroom</h3>
           </div>
 
-          <button onClick={() => { stopCamera(); onClose(); }} className="text-ink-2 hover:text-ink transition-colors">
+          <button disabled={isRegistering} onClick={() => { if (enrollment) finishJoin(); else { stopCamera(); onClose(); } }} className="text-ink-2 hover:text-ink transition-colors">
             <X size={20} />
           </button>
         </div>
@@ -198,6 +220,13 @@ export const JoinClassWizard: React.FC<JoinClassWizardProps> = ({ isOpen, onClos
           </div>
         )}
 
+        {faceUnconfirmed && (
+          <div className="mb-4 space-y-3 rounded-card border border-success/30 bg-success-bg p-4 text-sm" role="status">
+            <p className="font-bold text-success-ink">Classroom joined successfully.</p>
+            <p>Face ID registration could not be confirmed. You can retry with new samples, or continue to your classroom now. Verified attendance and identity-checked tests require a registered Face ID.</p>
+            <button type="button" className="rounded-card bg-primary px-4 py-3 text-xs font-bold text-on-primary" disabled={isRegistering} onClick={finishJoin}>Continue to classroom</button>
+          </div>
+        )}
         <AnimatePresence mode="wait">
           {step === 1 && (
             <motion.div key="step1" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}>
@@ -398,7 +427,7 @@ export const JoinClassWizard: React.FC<JoinClassWizardProps> = ({ isOpen, onClos
                 {/* Back Button for Step 3 */}
                 <div className="pt-2 border-t border-line flex justify-between items-center">
                   <button 
-                    onClick={() => { stopCamera(); setStep(2); }} 
+                    disabled={isRegistering || !!enrollment} onClick={() => { stopCamera(); setStep(2); }}
                     className="text-xs font-bold text-ink-2 hover:text-ink flex items-center gap-1.5"
                   >
                     <ArrowLeft size={14} /> Back to Details
