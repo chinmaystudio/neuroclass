@@ -24,7 +24,7 @@ export const conflict = (message: string, details?: unknown) => new ApiError(409
 export const tooMany = (message = 'Too many requests. Please slow down.') => new ApiError(429, message, 'rate_limited');
 export const unavailable = (message: string) => new ApiError(503, message, 'unavailable');
 
-export type AuthedUser = { examWriter?: string; id: string; email: string | null; user: User; verifiedMcpProfile?: { role: 'teacher' | 'student' | null; displayName: string | null; emailNotifications: boolean } };
+export type AuthedUser = { authSource?: 'mcp'; examWriter?: string; id: string; email: string | null; user: User; verifiedMcpProfile?: { role: 'teacher' | 'student' | null; displayName: string | null; emailNotifications: boolean } };
 
 let serviceClient: SupabaseClient | null = null;
 

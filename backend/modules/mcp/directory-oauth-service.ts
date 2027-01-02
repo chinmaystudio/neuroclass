@@ -72,7 +72,7 @@ export async function resolveDirectoryGrant(token:string,resource:string):Promis
   const {data:profile,error:profileError}=await db().from('users').select('uid,email,role').eq('uid',r.user_id).maybeSingle();
   if(profileError) throw new ApiError(503,'Connector authentication is temporarily unavailable.','unavailable');
   if(!profile||profile.uid!==r.user_id||!['teacher','student'].includes(profile.role))return null;
-  const user:AuthedUser={id:profile.uid,email:profile.email??null,user:{id:profile.uid,email:profile.email,aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{role:profile.role},created_at:''} as User};
+  const user:AuthedUser={authSource:'mcp',id:profile.uid,email:profile.email??null,user:{id:profile.uid,email:profile.email,aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{role:profile.role},created_at:''} as User};
   return {user,clientId:r.client_id,scopes:r.scopes.filter((scope: DirectoryScope)=>profile.role==='teacher'||(scope!=='drafts:write'&&!scope.startsWith('teacher:')))};
 }
 export async function revokeDirectoryGrant(user:AuthedUser,id:string) {

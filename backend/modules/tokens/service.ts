@@ -85,6 +85,7 @@ export async function authenticateToken(tokenValue: string | null | undefined): 
   if (profileError) { console.warn('[mcp-auth] profile lookup unavailable', profileError.code); throw unavailable('NeuroClass authentication is temporarily unavailable.'); }
   if (!profile) return null;
   const synthetic = {
+    authSource: 'mcp' as const,
     id: (profile as any).uid,
     email: (profile as any).email as string | null,
     verifiedMcpProfile: { role: profile.role === 'teacher' || profile.role === 'student' ? profile.role : null, displayName: profile.displayname ?? null, emailNotifications: profile.email_notifications !== false },

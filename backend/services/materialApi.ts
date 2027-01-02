@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { isSupabaseServiceRoleConfigured, supabase } from '../database/supabase';
 import { withCors } from '../lib/cors';
 import { normalizeBackendRole } from '../lib/roles';
+import { lookupEnrollment, verifiedLoginEmail } from '../modules/core/membership';
 
 const MAX_BYTES = 15 * 1024 * 1024;
 const ALLOWED_MIME = new Set([
@@ -51,21 +52,18 @@ async function ownedClassroom(classroomId: string, userId: string) {
   return data;
 }
 
-async function enrolledClassroom(classroomId: string, userId: string, email?: string | null) {
-  const { data: byUser } = await supabase.from('students').select('id').eq('classroom_id', classroomId).eq('user_id', userId).maybeSingle();
-  if (byUser) return;
-  const normalizedEmail = email?.trim().toLowerCase();
-  if (normalizedEmail) {
-    const { data: byEmail } = await supabase.from('students').select('id').eq('classroom_id', classroomId).ilike('email', normalizedEmail).maybeSingle();
-    if (byEmail) return;
-  }
+async function enrolledClassroom(classroomId: string, userId: string, confirmedEmail: string | null) {
+  const result = await lookupEnrollment(supabase, classroomId, userId, () => confirmedEmail, 'id,email,user_id');
+  if (result.error) throw Object.assign(new Error('Unable to verify classroom enrollment.'), { status: 503 });
+  if (result.data) return;
   throw Object.assign(new Error('You are not enrolled in this classroom.'), { status: 403 });
 }
 
-export async function authorizeClassroomRead(classroomId: string, userId: string, email?: string | null) {
-  const { data: owned } = await supabase.from('classrooms').select('id').eq('id', classroomId).eq('user_id', userId).maybeSingle();
+export async function authorizeClassroomRead(classroomId: string, userId: string, confirmedEmail: string | null) {
+  const { data: owned, error } = await supabase.from('classrooms').select('id').eq('id', classroomId).eq('user_id', userId).maybeSingle();
+  if (error) throw Object.assign(new Error('Unable to verify classroom ownership.'), { status: 503 });
   if (owned) return 'teacher' as const;
-  await enrolledClassroom(classroomId, userId, email);
+  await enrolledClassroom(classroomId, userId, confirmedEmail);
   return 'student' as const;
 }
 
@@ -154,7 +152,7 @@ export async function listClassroomMaterials(request: Request): Promise<Response
     const { user } = await requireUser(request);
     const classroomId = clean(new URL(request.url).searchParams.get('classroomId'), 80);
     if (!classroomId) return json({ error: 'classroomId is required.' }, 400, request);
-    await authorizeClassroomRead(classroomId, user.id, user.email);
+    await authorizeClassroomRead(classroomId, user.id, verifiedLoginEmail(user));
     const { data, error } = await supabase.from('classroom_materials').select('id,classroom_id,name,mime_type,extraction_status,visibility,size_bytes,checksum_sha256,chunk_count,extraction_error,created_at,processed_at,source_type,drive_file_id,drive_modified_at').eq('classroom_id', classroomId).eq('visibility', 'classroom').order('created_at', { ascending: false }).limit(100);
     if (error) return json({ error: 'Unable to load classroom materials.' }, 500, request);
     return json({ materials: data || [] }, 200, request);
@@ -170,7 +168,7 @@ export async function downloadClassroomMaterial(request: Request): Promise<Respo
     const classroomId = clean(url.searchParams.get('classroomId'), 80);
     const materialId = clean(url.searchParams.get('materialId'), 80);
     if (!classroomId || !materialId) return json({ error: 'classroomId and materialId are required.' }, 400, request);
-    await authorizeClassroomRead(classroomId, user.id, user.email);
+    await authorizeClassroomRead(classroomId, user.id, verifiedLoginEmail(user));
     const { data: material, error } = await supabase.from('classroom_materials').select('id,name,mime_type,storage_path,visibility').eq('id', materialId).eq('classroom_id', classroomId).eq('visibility', 'classroom').maybeSingle();
     if (error || !material) return json({ error: 'Material not found.' }, 404, request);
     const bucket = process.env.CLASSROOM_MATERIALS_BUCKET || 'classroom-materials';

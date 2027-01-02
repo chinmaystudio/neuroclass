@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '../database/supabase';
 import { withCors } from './cors';
+import { verifiedLoginEmail } from '../modules/core/membership';
 
-export async function requireAuth(request: NextRequest): Promise<{ userId: string; userEmail: string | null } | { response: NextResponse }> {
+export async function requireAuth(request: NextRequest): Promise<{ userId: string; userEmail: string | null; confirmedEmail: string | null } | { response: NextResponse }> {
   const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim();
   if (!token || token.length < 20 || token.length > 4096) {
     return { response: withCors(NextResponse.json({ error: 'Authentication is required.' }, { status: 401 }), request.headers.get('origin')) };
@@ -11,7 +12,7 @@ export async function requireAuth(request: NextRequest): Promise<{ userId: strin
   if (error || !data.user) {
     return { response: withCors(NextResponse.json({ error: 'Authentication is invalid or expired.' }, { status: 401 }), request.headers.get('origin')) };
   }
-  return { userId: data.user.id, userEmail: data.user.email?.trim().toLowerCase() || null };
+  return { userId: data.user.id, userEmail: data.user.email?.trim().toLowerCase() || null, confirmedEmail: verifiedLoginEmail(data.user) };
 }
 
 export const boundedString = (value: unknown, maxLength: number, fallback = '') => {

@@ -1,4 +1,5 @@
-import { db, dbFail, forbidden, notFound, type AuthedUser } from './http';
+import { db, dbFail, forbidden, notFound, unavailable, type AuthedUser } from './http';
+import { lookupEnrollment, verifiedLoginEmail } from './membership';
 
 export type ClassroomRow = { id: string; name: string; code?: string; subject?: string | null; user_id: string };
 export type EnrollmentRow = { id: string; classroom_id: string; user_id: string | null; name: string; email: string | null; roll_number?: string | null; face_registration_status?: string | null };
@@ -15,23 +16,41 @@ export async function getClassroom(classroomId: string): Promise<ClassroomRow> {
   return data as ClassroomRow;
 }
 
+// MCP access tokens carry a profile, not an Auth email-verification assertion.
+// Recheck the actual Auth user only when a legacy email fallback is needed,
+// and share the result across lookups within this authenticated request.
+const confirmedEmailByRequest = new WeakMap<AuthedUser, Promise<string | null>>();
+export function confirmedEnrollmentEmail(user: AuthedUser): Promise<string | null> {
+  if (user.authSource !== 'mcp') return Promise.resolve(verifiedLoginEmail(user.user));
+  const existing = confirmedEmailByRequest.get(user);
+  if (existing) return existing;
+  const check = (async () => {
+    const { data, error } = await db().auth.admin.getUserById(user.id);
+    if (error) throw unavailable('Unable to verify legacy classroom membership.');
+    return data.user?.id === user.id ? verifiedLoginEmail(data.user) : null;
+  })();
+  confirmedEmailByRequest.set(user, check);
+  return check;
+}
+
 export async function findEnrollment(classroomId: string, user: AuthedUser): Promise<EnrollmentRow | null> {
   const columns = 'id,classroom_id,user_id,name,email,roll_number,face_registration_status';
-  const byUser = await db().from('students').select(columns).eq('classroom_id', classroomId).eq('user_id', user.id).limit(1).maybeSingle();
-  if (byUser.error) dbFail('enrollment lookup', byUser.error);
-  if (byUser.data) return byUser.data as EnrollmentRow;
-  if (!user.email) return null;
-  // Legacy enrollments created before the user_id column was populated are matched
-  // by the verified Supabase email only when they are not linked to another account.
-  const byEmail = await db().from('students').select(columns).eq('classroom_id', classroomId).ilike('email', user.email).limit(1).maybeSingle();
-  if (byEmail.error) dbFail('enrollment lookup', byEmail.error);
-  const row = byEmail.data as EnrollmentRow | null;
-  if (row && row.user_id && row.user_id !== user.id) return null;
-  return row;
+  const result = await lookupEnrollment(db(), classroomId, user.id, () => confirmedEnrollmentEmail(user), columns);
+  if (result.error) dbFail('enrollment lookup', result.error);
+  return result.data as unknown as EnrollmentRow | null;
 }
 
 /** Resolves whether the caller is the classroom owner or an enrolled student. */
 export async function resolveClassroomAccess(classroomId: string, user: AuthedUser): Promise<ClassroomAccess> {
+  // MCP grants have a synthetic profile. Avoid an unnecessary Auth admin
+  // lookup for the classroom owner before checking legacy enrollment.
+  if (user.authSource === 'mcp') {
+    const classroom = await getClassroom(classroomId);
+    if (classroom.user_id === user.id) return { role: 'teacher', classroom, enrollment: null };
+    const enrollment = await findEnrollment(classroomId, user);
+    if (enrollment) return { role: 'student', classroom, enrollment };
+    throw notFound('Classroom not found.');
+  }
   // Both lookups only need the classroom id: run them together (one round trip
   // of latency instead of two on every student request).
   const [classroom, enrollment] = await Promise.all([getClassroom(classroomId), findEnrollment(classroomId, user)]);

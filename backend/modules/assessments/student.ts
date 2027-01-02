@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { requireExamStartAvailable } from './maintenance';
 import { isDeepStrictEqual } from 'node:util';
 import { badRequest, conflict, db, dbFail, forbidden, notFound, type AuthedUser } from '../core/http';
-import { audit, requireStudent } from '../core/access';
+import { audit, confirmedEnrollmentEmail, requireStudent } from '../core/access';
+import { exactEmailPattern, matchesLegacyEmail } from '../core/membership';
 import {
   availabilityOf, buildAttemptOrder, computeExpiry, isExpired, readConfig, readSecurity,
   toStudentQuestion, validateResponse, type QuestionRow,
@@ -70,8 +71,11 @@ export async function listStudentTests(classroomId: string, user: AuthedUser) {
 /** All published tests across every classroom the student is enrolled in. */
 export async function listAllStudentTests(user: AuthedUser) {
   const byUser = await db().from('students').select('classroom_id').eq('user_id', user.id).limit(200);
-  const byEmail = user.email ? await db().from('students').select('classroom_id,user_id').ilike('email', user.email).limit(200) : { data: [] as any[] };
-  const classroomIds = [...new Set([...(byUser.data ?? []).map((r: any) => r.classroom_id), ...(byEmail.data ?? []).filter((r: any) => !r.user_id || r.user_id === user.id).map((r: any) => r.classroom_id)].filter(Boolean))];
+  if (byUser.error) dbFail('student classroom listing', byUser.error);
+  const email = await confirmedEnrollmentEmail(user);
+  const byEmail = email ? await db().from('students').select('classroom_id,user_id,email').is('user_id', null).ilike('email', exactEmailPattern(email)).limit(200) : { data: [] as any[], error: null };
+  if (byEmail.error) dbFail('student classroom listing', byEmail.error);
+  const classroomIds = [...new Set([...(byUser.data ?? []).map((r: any) => r.classroom_id), ...(byEmail.data ?? []).filter((r: any) => email && matchesLegacyEmail(r, email)).map((r: any) => r.classroom_id)].filter(Boolean))];
   const { data: classrooms } = classroomIds.length ? await db().from('classrooms').select('id,name').in('id', classroomIds) : { data: [] as any[] };
   const names = new Map((classrooms ?? []).map((c: any) => [c.id, c.name]));
   const lists = await Promise.all(classroomIds.map(async (id) => (await listStudentTests(id, user).catch(() => [])).map((t) => ({ ...t, classroomId: id, classroomName: names.get(id) ?? 'Classroom' }))));

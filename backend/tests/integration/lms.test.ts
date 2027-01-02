@@ -291,6 +291,30 @@ suite('consolidated LMS (integration)', () => {
     it('teacher A cannot move a test into a classroom they do not own', async () => {
       expect((await call('POST', `tests/${testId}/duplicate`, T_A.token, { classroomId: CLASS_B })).status).toBe(404);
     });
+    it('rejects wildcard, unconfirmed and mismatched linked email fallbacks across classrooms', async () => {
+      const classroom = 'cccccccc-3333-4333-8333-333333333333';
+      const actors = [
+        { id: '50000000-0000-4000-8000-000000001001', email: 'a_b@school.test', token: 'synthetic-wildcard-token-001', confirmed: true },
+        { id: '50000000-0000-4000-8000-000000001002', email: 'unconfirmed@school.test', token: 'synthetic-unconfirmed-token-001', confirmed: false },
+        { id: '50000000-0000-4000-8000-000000001003', email: 'linked@school.test', token: 'synthetic-mismatched-token-001', confirmed: true },
+        { id: '50000000-0000-4000-8000-000000001004', email: 'exact_case@school.test', token: 'synthetic-legacy-exact-token-001', confirmed: true },
+      ];
+      for (const a of actors) pg.users.set(a.token, a);
+      await pg.pool.query("INSERT INTO public.classrooms (id,name,code,user_id) VALUES ($1,'Membership fixture','SECT01',$2)", [classroom,T_B.id]);
+      await pg.pool.query(`
+        INSERT INTO public.students (id,classroom_id,user_id,name,email) VALUES
+        ('5a5a5a5a-0000-4000-8000-000000008001',$1,NULL,'Wildcard victim','axb@school.test'),
+        ('5a5a5a5a-0000-4000-8000-000000008002',$1,NULL,'Unconfirmed fixture','unconfirmed@school.test'),
+        ('5a5a5a5a-0000-4000-8000-000000008003',$1,$2,'Linked fixture','linked@school.test'),
+        ('5a5a5a5a-0000-4000-8000-000000008004',$1,NULL,'Exact verified fixture','EXACT_CASE@school.test')`,
+        [classroom, S_B.id]);
+      for (const denied of actors.slice(0,3)) {
+        expect((await call('GET',`classrooms/${classroom}/tests`,denied.token)).status).toBe(404);
+        expect((await call('GET','me/tests',denied.token)).body.tests).toEqual([]);
+      }
+      expect((await call('GET',`classrooms/${classroom}/tests`,actors[3].token)).status).toBe(200);
+      expect((await call('GET',`classrooms/${CLASS_A}/tests`,actors[3].token)).status).toBe(404);
+    });
     it('legacy email-only enrolment is honoured for the matching account only', async () => {
       // Chen's enrolment has no user_id yet; the verified login email links it.
       const list = await call('GET', `classrooms/${CLASS_A}/tests`, S_A2.token);

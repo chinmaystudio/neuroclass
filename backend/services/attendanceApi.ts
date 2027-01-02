@@ -4,6 +4,7 @@ import { supabase, isSupabaseServiceRoleConfigured } from '../database/supabase'
 import { withCors } from '../lib/cors';
 import { evaluateGeofence, isValidGeoPoint, type LocationStatus } from '../lib/geofence';
 import { normalizeBackendRole } from '../lib/roles';
+import { lookupEnrollment, verifiedLoginEmail } from '../modules/core/membership';
 import { sendAttendanceConfirmationEmail } from '../lib/attendanceEmail';
 
 const ATTENDANCE_STATUSES = ['Present', 'Late', 'Excused', 'Absent', 'Pending Review'] as const;
@@ -46,15 +47,10 @@ async function audit(payload: Record<string, unknown>) {
   if (error) console.error('[attendance.audit]', error.message);
 }
 
-async function enrolledStudent(classroomId: string, user: { id: string; email?: string | null }) {
-  const { data: byUser } = await supabase.from('students').select('id,name,email').eq('classroom_id', classroomId).eq('user_id', user.id).maybeSingle();
-  if (byUser) return byUser;
-  const normalizedEmail = user.email?.trim().toLowerCase();
-  if (normalizedEmail) {
-    const { data: byEmail } = await supabase.from('students').select('id,name,email').eq('classroom_id', classroomId).ilike('email', normalizedEmail).maybeSingle();
-    if (byEmail) return byEmail;
-  }
-  return null;
+async function enrolledStudent(classroomId: string, user: { id: string; email?: string; email_confirmed_at?: string }) {
+  const result = await lookupEnrollment(supabase, classroomId, user.id, () => verifiedLoginEmail(user), 'id,name,email,user_id');
+  if (result.error) throw Object.assign(new Error('Unable to verify classroom enrollment.'), { status: 503 });
+  return result.data as unknown as { id: string; name: string; email: string } | null;
 }
 
 export async function createAttendanceSession(request: Request): Promise<Response> {
@@ -282,6 +278,20 @@ export async function verifyAttendanceLocation(request: Request): Promise<Respon
   }
 }
 
+/** The persisted policy, never the request shape, selects the verification method. */
+function legacyPinPolicyAllowed(raw: unknown) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const policy = raw as Record<string, unknown>;
+  return policy.pin === true && policy.multi_level !== true && policy.geofence !== true &&
+    policy.student_face !== true && policy.face_match !== true;
+}
+
+function studentFacePolicyAllowed(raw: unknown) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const policy = raw as Record<string, unknown>;
+  return policy.geofence === true && (policy.multi_level === true || policy.student_face === true || policy.face_match === true);
+}
+
 export async function verifyAttendance(request: Request): Promise<Response> {
   try {
     const { user } = await requireUser(request);
@@ -289,14 +299,16 @@ export async function verifyAttendance(request: Request): Promise<Response> {
     const sessionId = clean(body.sessionId, 80);
     const pin = clean(body.pin, 12);
     const challengeToken = clean(body.challengeToken, 160);
-    const faceMatchScore = Number(body.faceMatchScore) || 0;
-    const livenessScore = Number(body.livenessScore) || 0;
-    const faceDetected = Boolean(body.faceDetected);
-    const studentLatitude = Number(body.studentLatitude);
-    const studentLongitude = Number(body.studentLongitude);
-    const locationAccuracy = Number(body.locationAccuracy);
     const idempotencyKey = clean(request.headers.get('idempotency-key') || body.idempotencyKey, 120);
     if (!sessionId || !idempotencyKey) return json({ error: 'sessionId and idempotency key are required.' }, 400);
+
+    const { data: session, error: sessionError } = await supabase.from('attendance_sessions').select('id,classroom_id,teacher_id,status,ends_at,expires_at,challenge_expires_at,challenge_token_hash,pin_hash,verification_policy').eq('id', sessionId).maybeSingle();
+    if (sessionError || !session) return json({ error: 'Attendance session not found.' }, 404);
+    const enrollment = await enrolledStudent(session.classroom_id, user);
+    if (!enrollment) return json({ error: 'You are not enrolled in this classroom.' }, 403);
+    if (!legacyPinPolicyAllowed(session.verification_policy)) {
+      return json({ error: 'This attendance session does not allow PIN or challenge-token verification. Use the required verification method.' }, 403);
+    }
 
     const { data: existing } = await supabase.from('attendance_verification_attempts').select('id,status,failure_reason').eq('session_id', sessionId).eq('student_user_id', user.id).eq('idempotency_key', idempotencyKey).maybeSingle();
     if (existing) {
@@ -304,69 +316,39 @@ export async function verifyAttendance(request: Request): Promise<Response> {
       return json({ error: existing.failure_reason || 'This verification request has already been processed.', attempt: existing }, 409);
     }
 
-    const { data: session, error: sessionError } = await supabase.from('attendance_sessions').select('id,classroom_id,teacher_id,status,ends_at,expires_at,challenge_expires_at,challenge_token_hash,pin_hash,teacher_latitude,teacher_longitude,teacher_location_accuracy,radius_meters,verification_policy').eq('id', sessionId).maybeSingle();
-    if (sessionError || !session) return json({ error: 'Attendance session not found.' }, 404);
-    const enrollment = await enrolledStudent(session.classroom_id, user);
-    if (!enrollment) return json({ error: 'You are not enrolled in this classroom.' }, 403);
-
     const now = Date.now();
-    const expired = session.status !== 'open' || !session.ends_at || new Date(session.ends_at).getTime() <= now;
-    
-    // The Multi-Level flow must use verifyStudentFaceAttendance, which performs the AI match server-side.
-    const useMultiLevel = !pin && !challengeToken;
-    if (useMultiLevel) return json({ error: 'Multi-Level attendance must use the secure Face ID camera endpoint.' }, 400);
+    const expiresAt = Date.parse(session.ends_at || '');
+    const challengeExpiry = Date.parse(session.challenge_expires_at || session.ends_at || '');
+    const expired = session.status !== 'open' || !Number.isFinite(expiresAt) || expiresAt <= now ||
+      !Number.isFinite(challengeExpiry) || challengeExpiry <= now;
     const validPin = Boolean(pin && session.pin_hash && hash(pin) === session.pin_hash);
     const validToken = Boolean(challengeToken && session.challenge_token_hash && hash(challengeToken) === session.challenge_token_hash);
-    const hasStudentLocation = isValidGeoPoint({ latitude: studentLatitude, longitude: studentLongitude }) && Number.isFinite(locationAccuracy) && locationAccuracy >= 0;
-    const hasTeacherLocation = isValidGeoPoint({ latitude: Number(session.teacher_latitude), longitude: Number(session.teacher_longitude) });
-    const radiusMeters = Math.max(25, Number(session.radius_meters) || 100);
-    const locationResult = hasStudentLocation && hasTeacherLocation
-      ? evaluateGeofence(
-          { latitude: Number(session.teacher_latitude), longitude: Number(session.teacher_longitude) },
-          { latitude: studentLatitude, longitude: studentLongitude },
-          locationAccuracy,
-          radiusMeters,
-        )
-      : { status: 'LOCATION_UNAVAILABLE' as LocationStatus, distanceMeters: null, accuracyMeters: Number.isFinite(locationAccuracy) ? Math.max(0, locationAccuracy) : null };
-    const locationAllowed = !useMultiLevel || locationResult.status === 'LOCATION_VERIFIED';
-    const validFace = useMultiLevel && locationAllowed && faceDetected && faceMatchScore >= STUDENT_FACE_MATCH_THRESHOLD && livenessScore >= 50;
-    const finalConfidence = useMultiLevel ? Math.min(faceMatchScore, livenessScore) : 100;
-
-    if (expired || (!validPin && !validToken && !validFace)) {
-      const failureReason = expired
-        ? 'This attendance session is closed or expired.'
-        : (useMultiLevel && locationResult.status !== 'LOCATION_VERIFIED'
-          ? `Attendance blocked: ${locationResult.status === 'OUTSIDE_RADIUS' ? 'you are outside the attendance zone.' : locationResult.status === 'LOCATION_UNCERTAIN' ? 'your location is too uncertain to verify automatically.' : 'your location could not be verified.'}`
-          : (useMultiLevel ? 'Face verification failed.' : 'The attendance PIN or challenge token is invalid.'));
-      const { data: attempt } = await supabase.from('attendance_verification_attempts').insert({ session_id: session.id, classroom_id: session.classroom_id, student_user_id: user.id, student_id: enrollment.id, idempotency_key: idempotencyKey, challenge_digest: hash(pin || challengeToken || 'face'), status: expired ? 'expired' : 'rejected', failure_reason: failureReason, device_fingerprint: clean(body.deviceFingerprint, 160), proximity_metadata: { locationStatus: locationResult.status, distanceMeters: locationResult.distanceMeters, accuracyMeters: locationResult.accuracyMeters, radiusMeters }, liveness_metadata: { ...body.livenessMetadata, faceMatchScore, livenessScore } }).select('id,status,failure_reason').single();
+    // This route never accepts client-provided face, liveness or location
+    // scores as evidence. Secure face/geofence sessions use their own endpoint.
+    const challengeDigest = hash(pin || challengeToken || 'missing');
+    if (expired || (!validPin && !validToken)) {
+      const failureReason = expired ? 'This attendance session is closed or expired.' : 'The attendance PIN or challenge token is invalid.';
+      const { data: attempt } = await supabase.from('attendance_verification_attempts').insert({
+        session_id: session.id, classroom_id: session.classroom_id, student_user_id: user.id, student_id: enrollment.id,
+        idempotency_key: idempotencyKey, challenge_digest: challengeDigest, status: expired ? 'expired' : 'rejected',
+        failure_reason: failureReason, device_fingerprint: clean(body.deviceFingerprint, 160),
+      }).select('id,status,failure_reason').single();
       await audit({ classroom_id: session.classroom_id, session_id: session.id, actor_user_id: user.id, actor_role: 'student', event_type: expired ? 'verification_expired' : 'verification_rejected', payload: { attemptId: attempt?.id, reason: failureReason } });
-      
-      if (useMultiLevel) {
-        await supabase.from('attendance_verifications').update({
-          location_status: locationResult.status,
-          location_verified: locationResult.status === 'LOCATION_VERIFIED',
-          student_latitude: hasStudentLocation ? studentLatitude : null,
-          student_longitude: hasStudentLocation ? studentLongitude : null,
-          location_accuracy: locationResult.accuracyMeters,
-          distance_from_teacher: locationResult.distanceMeters,
-          face_detected: faceDetected,
-          liveness_score: livenessScore,
-          face_match_score: faceMatchScore,
-          final_confidence: finalConfidence,
-          verification_status: 'FACE_FAILED'
-        }).eq('attendance_session_id', session.id).eq('student_id', enrollment.id);
-      }
-      
       return json({ error: failureReason, attempt }, 403);
     }
 
-    const { data: attempt, error: attemptError } = await supabase.from('attendance_verification_attempts').insert({ session_id: session.id, classroom_id: session.classroom_id, student_user_id: user.id, student_id: enrollment.id, idempotency_key: idempotencyKey, challenge_digest: hash(pin || challengeToken || 'face'), status: 'accepted', device_fingerprint: clean(body.deviceFingerprint, 160), proximity_metadata: { locationStatus: locationResult.status, distanceMeters: locationResult.distanceMeters, accuracyMeters: locationResult.accuracyMeters, radiusMeters }, liveness_metadata: { ...body.livenessMetadata, faceMatchScore, livenessScore } }).select('id,status,created_at').single();
+    const { data: attempt, error: attemptError } = await supabase.from('attendance_verification_attempts').insert({
+      session_id: session.id, classroom_id: session.classroom_id, student_user_id: user.id, student_id: enrollment.id,
+      idempotency_key: idempotencyKey, challenge_digest: challengeDigest, status: 'accepted',
+      device_fingerprint: clean(body.deviceFingerprint, 160),
+    }).select('id,status,created_at').single();
     if (attemptError || !attempt) return json({ error: 'Unable to record the verification attempt.' }, 500);
-
-    const verifiedMethod = useMultiLevel ? 'Multi-Level Face Verification' : (validPin ? 'Student PIN + Teacher Session' : 'Session Challenge + Teacher Session');
-    
-    const { data: attendance, error: attendanceError } = await supabase.from('attendance').insert({ classroom_id: session.classroom_id, session_id: session.id, student_id: enrollment.id, student_id_legacy: enrollment.id, student_name: enrollment.name, status: 'Present', verified_method: verifiedMethod, marked_by: session.teacher_id, verification_attempt_id: attempt.id, confidence: finalConfidence, capture_metadata: { source: 'server-attendance-verification', geofence: { locationStatus: locationResult.status, distanceMeters: locationResult.distanceMeters, accuracyMeters: locationResult.accuracyMeters, radiusMeters }, liveness: { faceMatchScore, livenessScore } } }).select('id,classroom_id,session_id,student_id,status,verified_method,verified_at').single();
-    
+    const verifiedMethod = validPin ? 'Student PIN + Teacher Session' : 'Session Challenge + Teacher Session';
+    const { data: attendance, error: attendanceError } = await supabase.from('attendance').insert({
+      classroom_id: session.classroom_id, session_id: session.id, student_id: enrollment.id, student_id_legacy: enrollment.id,
+      student_name: enrollment.name, status: 'Present', verified_method: verifiedMethod, marked_by: session.teacher_id,
+      verification_attempt_id: attempt.id, confidence: 100, capture_metadata: { source: 'server-attendance-verification' },
+    }).select('id,classroom_id,session_id,student_id,status,verified_method,verified_at').single();
     if (attendanceError) {
       if (attendanceError.code === '23505') {
         await supabase.from('attendance_verification_attempts').update({ status: 'duplicate', failure_reason: 'Attendance is already recorded for this session.' }).eq('id', attempt.id);
@@ -375,32 +357,9 @@ export async function verifyAttendance(request: Request): Promise<Response> {
       await supabase.from('attendance_verification_attempts').update({ status: 'rejected', failure_reason: 'Attendance record could not be created.' }).eq('id', attempt.id);
       return json({ error: 'Attendance record could not be created.' }, 500);
     }
-
-    if (useMultiLevel) {
-      await supabase.from('attendance_verifications').update({
-        face_detected: faceDetected,
-        liveness_score: livenessScore,
-        face_match_score: faceMatchScore,
-        final_confidence: finalConfidence,
-        overall_confidence: finalConfidence,
-        location_status: locationResult.status,
-        location_verified: true,
-        student_latitude: hasStudentLocation ? studentLatitude : null,
-        student_longitude: hasStudentLocation ? studentLongitude : null,
-        location_accuracy: locationResult.accuracyMeters,
-        distance_from_teacher: locationResult.distanceMeters,
-        verification_status: 'VERIFIED',
-        verified_at: new Date().toISOString()
-      }).eq('attendance_session_id', session.id).eq('student_id', enrollment.id);
-    }
-
     await audit({ classroom_id: session.classroom_id, session_id: session.id, attendance_id: attendance.id, actor_user_id: user.id, actor_role: 'student', event_type: 'attendance_verified', payload: { attemptId: attempt.id, verifiedMethod: attendance.verified_method } });
-    void sendAttendanceConfirmationEmail({
-      recipientEmail: enrollment.email,
-      studentName: enrollment.name,
-      verifiedMethod: attendance.verified_method,
-    });
-    return json({ ok: true, attendance, attempt, stats: { score: faceMatchScore, liveness: livenessScore, confidence: finalConfidence, distanceMeters: locationResult.distanceMeters, accuracyMeters: locationResult.accuracyMeters, radiusMeters } });
+    void sendAttendanceConfirmationEmail({ recipientEmail: enrollment.email, studentName: enrollment.name, verifiedMethod: attendance.verified_method });
+    return json({ ok: true, attendance, attempt, stats: { score: 0, liveness: 0, confidence: 100, distanceMeters: null, accuracyMeters: null, radiusMeters: null } });
   } catch (error: any) {
     return json({ error: error.message || 'Unable to verify attendance.' }, error.status || 500);
   }
@@ -460,8 +419,9 @@ export async function verifyStudentFaceAttendance(request: Request): Promise<Res
       return json({ error: existing.failure_reason || 'This verification request has already been processed.', attempt: existing }, 409);
     }
 
-    const { data: session, error: sessionError } = await supabase.from('attendance_sessions').select('id,classroom_id,teacher_id,status,ends_at,teacher_latitude,teacher_longitude,radius_meters').eq('id', sessionId).maybeSingle();
+    const { data: session, error: sessionError } = await supabase.from('attendance_sessions').select('id,classroom_id,teacher_id,status,ends_at,teacher_latitude,teacher_longitude,radius_meters,verification_policy').eq('id', sessionId).maybeSingle();
     if (sessionError || !session) return json({ error: 'Attendance session not found.' }, 404);
+    if (!studentFacePolicyAllowed(session.verification_policy)) return json({ error: 'This session does not allow student Face ID verification.' }, 403);
     const { data: enrollment } = await supabase.from('students').select('id,name,email,face_registration_status').eq('classroom_id', session.classroom_id).eq('user_id', user.id).maybeSingle();
     if (!enrollment) return json({ error: 'You are not enrolled in this classroom.' }, 403);
 

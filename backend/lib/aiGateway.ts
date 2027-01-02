@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient, type User } from '@supabase/supabase
 import { supabase } from '../database/supabase';
 import { withCors } from './cors';
 import { sendAttendanceConfirmationEmail } from './attendanceEmail';
+import { enrollmentBelongsTo } from '../modules/core/membership';
 
 export type GatewayAuth = {
   user: User;
@@ -63,9 +64,7 @@ export async function assertTeacherOwnsClassroom(auth: GatewayAuth, classroomId:
 export async function assertStudentOwnsClassroom(auth: GatewayAuth, studentId: string, classroomId: string): Promise<void> {
   const { data, error } = await auth.db.from('students').select('id,user_id,email').eq('id', studentId).eq('classroom_id', classroomId).maybeSingle();
   if (error || !data) throw new GatewayError('You do not own this student enrollment', 403);
-  const loginEmail = auth.user.email?.trim().toLowerCase();
-  const enrollmentEmail = String(data.email || '').trim().toLowerCase();
-  if (data.user_id !== auth.user.id && (!loginEmail || enrollmentEmail !== loginEmail)) throw new GatewayError('You do not own this student enrollment', 403);
+  if (!enrollmentBelongsTo(data, auth.user)) throw new GatewayError('You do not own this student enrollment', 403);
 }
 
 export async function assertTeacherOrStudentCanRegister(auth: GatewayAuth, studentId: string, classroomId: string): Promise<void> {
@@ -76,9 +75,7 @@ export async function assertTeacherOrStudentCanRegister(auth: GatewayAuth, stude
     .eq('classroom_id', classroomId)
     .maybeSingle();
   if (enrollmentError || !enrollment) throw new GatewayError('Student enrollment was not found in this classroom', 404);
-  const loginEmail = auth.user.email?.trim().toLowerCase();
-  const enrollmentEmail = String(enrollment.email || '').trim().toLowerCase();
-  if (String(enrollment.user_id || '') === auth.user.id || Boolean(loginEmail && enrollmentEmail === loginEmail)) return;
+  if (enrollmentBelongsTo(enrollment, auth.user)) return;
 
   const { data: classroom, error: classroomError } = await auth.db
     .from('classrooms')
@@ -108,10 +105,7 @@ export async function assertStudentInAttendanceSession(auth: GatewayAuth, studen
   if (!sessionIsOpen(session)) throw new GatewayError('Attendance session is not active', 409);
   const { data: enrollment, error: enrollmentError } = await auth.db.from('students').select('id,user_id,email').eq('id', studentId).eq('classroom_id', classroomId).maybeSingle();
   if (enrollmentError || !enrollment) throw new GatewayError('Student enrollment was not found in this classroom', 404);
-  const loginEmail = auth.user.email?.trim().toLowerCase();
-  const enrollmentEmail = String(enrollment.email || '').trim().toLowerCase();
-  const isStudent = enrollment.user_id === auth.user.id || Boolean(loginEmail && enrollmentEmail === loginEmail);
-  if (!isStudent) throw new GatewayError('You do not own this student enrollment', 403);
+  if (!enrollmentBelongsTo(enrollment, auth.user)) throw new GatewayError('You do not own this student enrollment', 403);
 }
 
 export async function forwardMultipartToRender(path: string, source: FormData, names: string[]): Promise<Response> {

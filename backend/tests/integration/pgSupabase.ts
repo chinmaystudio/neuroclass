@@ -17,7 +17,7 @@ type Result = { data: any; error: { message: string; code?: string } | null; cou
 
 export class PgSupabase {
   pool: pg.Pool;
-  users = new Map<string, { id: string; email: string }>();
+  users = new Map<string, { id: string; email: string; confirmed?: boolean }>();
   storageObjects = new Map<string, Buffer>();
   private columnTypes = new Map<string, Map<string, string>>();
 
@@ -74,7 +74,14 @@ export class PgSupabase {
     getUser: async (token: string) => {
       await this.roundTrip(); // GoTrue /user call
       const user = this.users.get(token);
-      return user ? { data: { user: { id: user.id, email: user.email } as any }, error: null } : { data: { user: null }, error: { message: 'invalid token' } };
+      return user ? { data: { user: { id: user.id, email: user.email, email_confirmed_at: user.confirmed === false ? undefined : '2027-01-01T00:00:00.000Z' } as any }, error: null } : { data: { user: null }, error: { message: 'invalid token' } };
+    },
+    admin: {
+      getUserById: async (uid: string) => {
+        await this.roundTrip();
+        const user = [...this.users.values()].find(value => value.id === uid);
+        return { data: { user: user ? { id: user.id, email: user.email, email_confirmed_at: user.confirmed === false ? undefined : '2027-01-01T00:00:00.000Z' } as any : null }, error: null };
+      },
     },
   };
 

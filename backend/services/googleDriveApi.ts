@@ -157,7 +157,7 @@ export async function studentMaterialDownload(request: Request): Promise<Respons
     const classroomId = classroomIdFrom(request);
     const materialId = boundedString(new URL(request.url).searchParams.get('materialId'), 80);
     if (!classroomId || !materialId) return json(request, { error: 'classroomId and materialId are required.' }, 400);
-    await authorizeClassroomRead(classroomId, auth.userId, auth.userEmail);
+    await authorizeClassroomRead(classroomId, auth.userId, auth.confirmedEmail);
     const { data: material, error } = await supabase.from('classroom_materials').select('id,name,mime_type,storage_path,visibility').eq('id', materialId).eq('classroom_id', classroomId).eq('visibility', 'classroom').maybeSingle();
     if (error || !material) return json(request, { error: 'Material not found.' }, 404);
     const bucket = process.env.CLASSROOM_MATERIALS_BUCKET || 'classroom-materials';
