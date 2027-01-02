@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { requireExamStartAvailable } from './maintenance';
 import { isDeepStrictEqual } from 'node:util';
 import { badRequest, conflict, db, dbFail, forbidden, notFound, type AuthedUser } from '../core/http';
 import { audit, requireStudent } from '../core/access';
@@ -104,6 +105,7 @@ export async function startAttempt(testId: string, user: AuthedUser) {
   if (error) dbFail('existing attempts', error);
   const open = (mine ?? []).find((a: any) => OPEN.includes(a.status));
   if (open) return getAttemptState(open.id, user);
+  requireExamStartAvailable();
   const used = (mine ?? []).filter((a: any) => a.status !== 'abandoned').length;
   if (used >= config.attemptLimit) throw conflict(`You have used all ${config.attemptLimit} attempt${config.attemptLimit === 1 ? '' : 's'} for this test.`);
 
@@ -159,6 +161,7 @@ export async function beginAttempt(attemptId: string, user: AuthedUser, raw: unk
   const { attempt, test } = await loadOwnAttempt(attemptId, user);
   if (attempt.status === 'in_progress') return getAttemptState(attemptId, user);
   if (attempt.status !== 'calibrating') throw conflict('This attempt has already finished.');
+  requireExamStartAvailable();
   const security = readSecurity(test.security);
   if ((security.requireCamera || security.liveProctoring || security.requireIdentityVerification) && !attempt.consent_at) throw conflict('Please review and accept the monitoring notice first.');
   if (security.requireIdentityVerification) {
