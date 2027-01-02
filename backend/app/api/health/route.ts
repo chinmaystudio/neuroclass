@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { withCors, handleOptions } from '../../../lib/cors';
 
-export async function GET() {
+export const dynamic = 'force-dynamic';
+
+export async function GET(request: Request) {
   const response = NextResponse.json({
     status: "online",
     service: "NeuroClass AI Backend",
@@ -9,9 +11,10 @@ export async function GET() {
     timestamp: new Date().toISOString()
   });
   
-  return withCors(response);
+  response.headers.set('Cache-Control', 'no-store');
+  return withCors(response, request.headers.get('origin'));
 }
 
-export async function OPTIONS() {
-  return handleOptions();
+export async function OPTIONS(request: Request) {
+  return handleOptions(request);
 }

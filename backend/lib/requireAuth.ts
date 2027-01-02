@@ -5,11 +5,11 @@ import { withCors } from './cors';
 export async function requireAuth(request: NextRequest): Promise<{ userId: string; userEmail: string | null } | { response: NextResponse }> {
   const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim();
   if (!token || token.length < 20 || token.length > 4096) {
-    return { response: withCors(NextResponse.json({ error: 'Authentication is required.' }, { status: 401 })) };
+    return { response: withCors(NextResponse.json({ error: 'Authentication is required.' }, { status: 401 }), request.headers.get('origin')) };
   }
   const { data, error } = await supabase.auth.getUser(token);
   if (error || !data.user) {
-    return { response: withCors(NextResponse.json({ error: 'Authentication is invalid or expired.' }, { status: 401 })) };
+    return { response: withCors(NextResponse.json({ error: 'Authentication is invalid or expired.' }, { status: 401 }), request.headers.get('origin')) };
   }
   return { userId: data.user.id, userEmail: data.user.email?.trim().toLowerCase() || null };
 }
