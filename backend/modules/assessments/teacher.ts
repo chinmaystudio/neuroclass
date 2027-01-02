@@ -1,3 +1,4 @@
+import { requireExamStartAvailable } from './maintenance';
 import { notifyClassroom } from '../notifications/notify';
 import { z } from 'zod';
 import { badRequest, conflict, db, dbFail, forbidden, notFound, type AuthedUser } from '../core/http';
@@ -42,6 +43,7 @@ export async function listTeacherTests(classroomId: string, user: AuthedUser) {
 }
 
 export async function createTest(classroomId: string, user: AuthedUser, raw: unknown) {
+  requireExamStartAvailable();
   await requireTeacher(classroomId, user);
   const meta = testMetaSchema.parse(raw);
   const problem = validateTestSchedule(meta.scheduledStart, meta.scheduledEnd);
@@ -90,6 +92,7 @@ export async function getTeacherTest(testId: string, user: AuthedUser) {
 }
 
 export async function updateTest(testId: string, user: AuthedUser, raw: unknown) {
+  requireExamStartAvailable();
   const { test } = await teacherTest(testId, user);
   if (test.status === 'archived') throw conflict('Archived tests cannot be edited. Duplicate it instead.');
   const meta = testMetaSchema.partial().parse(raw);
@@ -123,6 +126,7 @@ export async function updateTest(testId: string, user: AuthedUser, raw: unknown)
 }
 
 export async function replaceQuestions(testId: string, user: AuthedUser, raw: unknown) {
+  requireExamStartAvailable();
   const { test } = await teacherTest(testId, user);
   if (test.status === 'archived') throw conflict('Archived tests cannot be edited.');
   if (await countAttempts(testId) > 0) throw conflict('Students have already started this test, so its questions are locked. Duplicate the test to make changes.');
@@ -151,6 +155,7 @@ export async function replaceQuestions(testId: string, user: AuthedUser, raw: un
 }
 
 export async function publishTest(testId: string, user: AuthedUser, raw: unknown) {
+  requireExamStartAvailable();
   const { test } = await teacherTest(testId, user);
   const input = z.object({ scheduledStart: z.string().datetime({ offset: true }).nullable().optional(), scheduledEnd: z.string().datetime({ offset: true }).nullable().optional() }).parse(raw ?? {});
   if (test.status === 'archived') throw conflict('Archived tests cannot be published.');
@@ -182,6 +187,7 @@ export async function publishTest(testId: string, user: AuthedUser, raw: unknown
 }
 
 export async function setTestStatus(testId: string, user: AuthedUser, action: 'unpublish' | 'close' | 'archive' | 'reopen') {
+  requireExamStartAvailable();
   const { test } = await teacherTest(testId, user);
   const now = new Date().toISOString();
   let patch: Record<string, unknown>;
@@ -205,6 +211,7 @@ export async function setTestStatus(testId: string, user: AuthedUser, action: 'u
 }
 
 export async function deleteTest(testId: string, user: AuthedUser) {
+  requireExamStartAvailable();
   const { test } = await teacherTest(testId, user);
   if (test.status !== 'draft') throw conflict('Only draft tests can be deleted. Archive published tests instead.');
   if (await countAttempts(testId) > 0) throw conflict('This test has attempts and cannot be deleted.');
@@ -215,6 +222,7 @@ export async function deleteTest(testId: string, user: AuthedUser) {
 }
 
 export async function duplicateTest(testId: string, user: AuthedUser, raw: unknown) {
+  requireExamStartAvailable();
   const { test } = await teacherTest(testId, user);
   const input = z.object({ classroomId: z.string().uuid().optional() }).parse(raw ?? {});
   const targetClassroom = input.classroomId ?? test.classroom_id;
