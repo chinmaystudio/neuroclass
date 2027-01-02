@@ -565,4 +565,33 @@ suite('consolidated LMS (integration)', () => {
       expect(['calibrating', 'in_progress']).toContain(begin.body.attempt.status);
     });
   });
+
+  it('maintenance blocks new starts and authoring while preserving timed submissions', async () => {
+    const make = async (title: string) => {
+      const draft=await call('POST','classrooms/'+CLASS_A+'/tests',T_A.token,{title,durationMinutes:5,security:{requireFullscreen:false}});
+      expect(draft.status).toBe(200);
+      const path='tests/'+draft.body.id;
+      expect((await call('PUT',path+'/questions',T_A.token,[mcq('Maintenance fixture',0,1)])).status).toBe(200);
+      expect((await call('POST',path+'/publish',T_A.token)).status).toBe(200);
+      return path;
+    };
+    const running=await make('Maintenance running fixture'),fresh=await make('Maintenance new fixture');
+    const start=await call('POST',running+'/attempts',S_A.token);
+    expect(start.status).toBe(200);
+    const id=start.body.attempt.id;
+    const prior=process.env.NEUROCLASS_EXAM_MAINTENANCE_UNTIL;
+    process.env.NEUROCLASS_EXAM_MAINTENANCE_UNTIL=new Date(Date.now()+300000).toISOString();
+    try {
+      expect((await call('POST',fresh+'/attempts',S_A.token)).status).toBe(503);
+      expect((await call('POST','classrooms/'+CLASS_A+'/tests',T_A.token,{title:'Blocked',durationMinutes:5})).status).toBe(503);
+      const resumed=await call('POST',running+'/attempts',S_A.token);
+      expect(resumed.status).toBe(200);
+      expect(resumed.body.attempt.id).toBe(id);
+      expect((await call('POST','attempts/'+id+'/submit',S_A.token)).status).toBe(200);
+    } finally {
+      if(prior===undefined)delete process.env.NEUROCLASS_EXAM_MAINTENANCE_UNTIL;
+      else process.env.NEUROCLASS_EXAM_MAINTENANCE_UNTIL=prior;
+    }
+    expect((await call('POST',fresh+'/attempts',S_A.token)).status).toBe(200);
+  });
 });
