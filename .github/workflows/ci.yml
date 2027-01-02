@@ -39,6 +39,10 @@ jobs:
         env:
           NC_PLAYWRIGHT_CHANNEL: chromium
         run: node scripts/test-secure-exam-browser.mjs
+      - name: Teacher proctoring preview lifecycle browser test
+        env:
+          NC_PLAYWRIGHT_CHANNEL: chromium
+        run: node scripts/test-proctoring-preview-browser.mjs
       - name: Public discovery browser metadata test
         env:
           NC_PLAYWRIGHT_CHANNEL: chromium
