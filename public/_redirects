@@ -9,5 +9,6 @@
 /connect/neuroclass /portal 200
 /auth/recovery /portal 200
 /ui-kit /portal 200
+/release-notes /portal 200
 /teacher/* /portal 200
 /student/* /portal 200
