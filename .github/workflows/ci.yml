@@ -63,6 +63,8 @@ jobs:
         run: node scripts/test-chunk-recovery-browser.mjs
       - name: Verify public discovery content and structured data
         run: node scripts/verify-search.mjs
+      - name: Verify privacy, terms and safe contact paths
+        run: node scripts/verify-privacy.mjs --require-contact
 
   backend:
     runs-on: ubuntu-latest

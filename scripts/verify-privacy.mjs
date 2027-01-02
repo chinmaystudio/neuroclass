@@ -11,13 +11,28 @@ for (const [name,html] of Object.entries(docs)) {
 assert(/biometric|Face ID/i.test(docs.privacy) && /withdraw|revok/i.test(docs.privacy) && /backup/i.test(docs.privacy),'privacy notice incomplete');
 assert(/not consent to optional tracking/i.test(docs.terms),'terms must not equal tracking consent');
 assert(/privacy request/i.test(docs.contact) || /privacy, corrections and deletion/i.test(docs.contact),'missing privacy request help');
-const links=[...docs.contact.matchAll(/href="mailto:([^"?]+)(?:\?[^"]*)?"/g)].map(m=>m[1]);
+const links=[...docs.contact.matchAll(/href="(mailto:[^"]*)"/g)].map(m=>m[1]);
 if(links.length){
-  assert.equal(links.length,3,'expected support, privacy and plain contact links');
-  assert.equal(new Set(links).size,1,'contact recipients disagree');
-  assert(!/example\.(com|org)|yourdomain|placeholder|localhost/i.test(links[0]),'placeholder contact email');
+  // Exactly one plain, copyable address and four category-only drafts. Match
+  // the serialized hrefs so duplicate, unknown or extra headers (including
+  // body/cc/bcc) cannot accidentally pass even if recipient checks succeed.
+  const plain=links.filter(href=>!href.includes('?'));
+  assert.equal(plain.length,1,'expected one plain operator contact link');
+  const mailbox=plain[0].slice('mailto:'.length);
+  const parts=mailbox.split('@');
+  assert.equal(parts.length,2,'expected one mailbox');
+  const [local,domain]=parts;
+  assert(mailbox.length<=254 && local.length<=64 && /^[A-Za-z0-9_+.-]+$/.test(local) &&
+    !local.startsWith('.') && !local.endsWith('.') && !local.includes('..') &&
+    domain.split('.').length>=2 && domain.split('.').every(label=>/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label)),
+    'malformed operator mailbox');
+  assert(!/example\.(com|org|invalid)|yourdomain|placeholder|localhost/i.test(mailbox),'placeholder contact email');
+  const subjects=['Product support','Safety report - AI content','Safety report - Classroom content or user','Privacy request'];
+  const expected=[plain[0],...subjects.map(subject=>'mailto:'+mailbox+'?subject='+encodeURIComponent('NeuroClass: '+subject))];
+  assert.equal(links.length,expected.length,'expected one plain contact link and four category-only drafts');
+  assert.deepEqual(new Set(links),new Set(expected),'contact recipients, categories or query headers disagree');
   assert(!docs.contact.includes('No public operator mailbox'),'configured mailbox should suppress fallback');
-  console.log('Three accessible public email links point to the same address. No message was sent.');
+  console.log('Five accessible public email links point to one address; category-only drafts contain no body, cc or bcc. No message was sent.');
 } else {
   assert(docs.contact.includes('No public operator mailbox'),'missing mailbox must be explained honestly');
   assert(!process.argv.includes('--require-contact'),'RELEASE BLOCKER: provide the owner-approved monitored public mailbox');
