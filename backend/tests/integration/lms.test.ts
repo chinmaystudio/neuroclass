@@ -724,6 +724,95 @@ suite('consolidated LMS (integration)', () => {
       expect(mine.body.submission).toMatchObject({ status: 'returned', finalScore: 18, feedback: 'Well done' });
       expect((await call('GET', `submissions/${row.submission.id}`, S_A.token)).status).toBe(403);
     });
+    it('validates merged assignment PATCH dates and required coding languages', async () => {
+      const created = await call('POST', `classrooms/${CLASS_A}/assignments`, T_A.token, {
+        title: 'Assignment validation', assignmentType: 'text',
+        availableFrom: new Date(Date.now() + 86_400_000).toISOString(),
+        dueAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+      });
+      const id = created.body.id;
+      expect(created.status).toBe(200);
+      expect((await call('PATCH', `assignments/${id}`, T_A.token, { dueAt: new Date().toISOString() })).status).toBe(400);
+      expect((await call('PATCH', `assignments/${id}`, T_A.token, { assignmentType: 'coding' })).status).toBe(400);
+      const unchanged = (await call('GET', `assignments/${id}`, T_A.token)).body;
+      expect(unchanged.assignmentType).toBe('text');
+      expect(unchanged.dueAt).toBe(created.body.dueAt);
+    });
+
+    // Interleave a real synthetic database operation after read/validation,
+    // immediately before the outer UPDATE reaches the DB. This makes the
+    // stale-row race deterministic without timers or production requests.
+    function beforeSubmissionWrite(matches: (patch: any) => boolean, action: () => Promise<void>) {
+      let fired = false;
+      const originalFrom = pg.from.bind(pg);
+      return vi.spyOn(pg, 'from').mockImplementation((table) => {
+        const builder = originalFrom(table);
+        if (table !== 'assignment_submissions') return builder;
+        const originalUpdate = builder.update.bind(builder);
+        builder.update = (patch: any) => {
+          if (!fired && matches(patch)) {
+            const execute = builder.execute.bind(builder);
+            builder.execute = async () => {
+              fired = true;
+              await action();
+              return execute();
+            };
+          }
+          return originalUpdate(patch);
+        };
+        return builder;
+      });
+    }
+
+    async function textDraft() {
+      const created = await call('POST', `classrooms/${CLASS_A}/assignments`, T_A.token, { title: 'Assignment race', assignmentType: 'text' });
+      expect(created.status).toBe(200);
+      const id = created.body.id;
+      expect((await call('POST', `assignments/${id}/publish`, T_A.token)).status).toBe(200);
+      const path = `assignments/${id}/my-submission`;
+      expect((await call('PUT', path, S_A.token, { textResponse: 'original' })).status).toBe(200);
+      return path;
+    }
+
+    it('rejects a stale draft save that races final submission', async () => {
+      const path = await textDraft();
+      const spy = beforeSubmissionWrite(patch => patch.text_response === 'stale', async () => {
+        expect((await call('POST', path + '/submit', S_A.token)).status).toBe(200);
+      });
+      try {
+        expect((await call('PUT', path, S_A.token, { textResponse: 'stale' })).status).toBe(409);
+      } finally { spy.mockRestore(); }
+      const mine = (await call('GET', path, S_A.token)).body.submission;
+      expect(mine).toMatchObject({ status: 'submitted', textResponse: 'original', revision: 1 });
+      expect((await call('PUT', path, S_A.token, { textResponse: 'after submit' })).status).toBe(409);
+    });
+
+    it('refuses to submit a stale revision while preserving the winning draft', async () => {
+      const path = await textDraft();
+      const spy = beforeSubmissionWrite(patch => patch.status === 'submitted', async () => {
+        expect((await call('PUT', path, S_A.token, { textResponse: 'newer' })).status).toBe(200);
+      });
+      try {
+        expect((await call('POST', path + '/submit', S_A.token)).status).toBe(409);
+      } finally { spy.mockRestore(); }
+      expect((await call('GET', path, S_A.token)).body.submission).toMatchObject({ status: 'draft', textResponse: 'newer' });
+      expect((await call('POST', path + '/submit', S_A.token)).body.submission).toMatchObject({ status: 'submitted', textResponse: 'newer' });
+    });
+
+    it('rejects a stale grade when the student reopens first', async () => {
+      const path = await textDraft();
+      const submit = await call('POST', path + '/submit', S_A.token);
+      const sid = submit.body.submission.id;
+      const spy = beforeSubmissionWrite(patch => patch.score === 2, async () => {
+        expect((await call('POST', path + '/reopen', S_A.token)).status).toBe(200);
+      });
+      try {
+        expect((await call('POST', `submissions/${sid}/grade`, T_A.token, { score: 2 })).status).toBe(409);
+      } finally { spy.mockRestore(); }
+      expect((await call('GET', path, S_A.token)).body.submission.status).toBe('draft');
+    });
+
+
     it('late submissions follow the late policy', async () => {
       const created = await call('POST', `classrooms/${CLASS_A}/assignments`, T_A.token, { title: 'Overdue essay', assignmentType: 'text', dueAt: new Date(Date.now() - 3 * 3_600_000).toISOString(), latePolicy: { allowLate: false } });
       await call('POST', `assignments/${created.body.id}/publish`, T_A.token);

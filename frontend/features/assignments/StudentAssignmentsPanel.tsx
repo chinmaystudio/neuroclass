@@ -1,9 +1,10 @@
-import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, CalendarClock, CheckCircle2, ClipboardList, Download, FileUp, Paperclip, Pencil, Send, Trash2 } from '../../components/ui/icons-compat';
 import { api, formatDateTime, openDownload } from '../lms/api';
 import type { Assignment, LanguageId, Submission } from '../lms/types';
 import { Badge, Button, Card, EmptyState, ErrorNote, inputClass, Spinner, useAsync } from '../lms/ui';
 import { useConfirm } from '../../components/ui';
+import { AssignmentDraftQueue } from './draftSaveQueue';
 
 const CodingWorkspace = lazy(() => import('../coding/CodingWorkspace'));
 const STATUS: Record<string, { label: string; tone: 'slate' | 'blue' | 'amber' | 'green' | 'purple' | 'red' }> = {
@@ -51,7 +52,36 @@ const StudentAssignmentView: React.FC<{ assignmentId: string; onBack: () => void
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const timer = useRef<number | undefined>(undefined);
+  const { draftQueue, workspaceQueue } = useMemo(() => {
+    const notify = (status: 'saving' | 'saved' | 'error', failure?: unknown) => {
+      setSaveState(status);
+      if (failure) setError((failure as Error).message);
+    };
+    return {
+      draftQueue: new AssignmentDraftQueue<{ textResponse: string; code: { language: LanguageId; source: string } | null }>(
+        patch => api.put(`assignments/${assignmentId}/my-submission`, patch), notify,
+      ),
+      workspaceQueue: new AssignmentDraftQueue<{ language: LanguageId; source: string }>(
+        patch => api.put('code/workspace', { assignmentId, ...patch }), notify,
+      ),
+    };
+  }, [assignmentId]);
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (draftQueue.hasUnsaved() || workspaceQueue.hasUnsaved()) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      // Other internal navigation can unmount us. Best-effort drain the
+      // old assignment only; a hard reload is covered by the warning.
+      void draftQueue.flush().catch(() => {});
+      void workspaceQueue.flush().catch(() => {});
+    };
+  }, [draftQueue, workspaceQueue]);
 
   const load = useCallback(async () => {
     const [detail, mine] = await Promise.all([api.get<Assignment>(`assignments/${assignmentId}`), api.get<{ submission: Submission | null }>(`assignments/${assignmentId}/my-submission`)]);
@@ -73,23 +103,28 @@ const StudentAssignmentView: React.FC<{ assignmentId: string; onBack: () => void
   const canReopen = assignment?.status === 'published' && assignment.allowResubmission && submission && ['submitted', 'late'].includes(submission.status);
 
   const autosave = (patch: { textResponse?: string; code?: { language: LanguageId; source: string } }) => {
-    if (!assignment || assignment.status !== 'published') return;
-    setSaveState('saving');
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(async () => {
-      try { await api.put(`assignments/${assignmentId}/my-submission`, patch); setSaveState('saved'); }
-      catch (e) { setSaveState('error'); setError((e as Error).message); }
-    }, 900);
+    if (!editable || busy) return;
+    draftQueue.enqueue(patch);
+  };
+  const flushAll = async () => {
+    await draftQueue.flush();
+    await workspaceQueue.flush();
   };
 
   const run = async (label: string, fn: () => Promise<void>) => {
     setBusy(label); setError(null);
     try { await fn(); } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
   };
-  const upload = (file: File) => run('upload', async () => { await api.upload(`assignments/${assignmentId}/my-submission/files`, file, file.name); await load(); });
+  const upload = (file: File) => run('upload', async () => { await flushAll(); await api.upload(`assignments/${assignmentId}/my-submission/files`, file, file.name); await load(); });
   const submit = () => run('submit', async () => {
-    window.clearTimeout(timer.current);
-    await api.put(`assignments/${assignmentId}/my-submission`, { ...(text ? { textResponse: text } : {}), ...(code ? { code } : {}) });
+    if (!assignment) return;
+    // Send the current snapshot including explicit empty text so clearing an
+    // answer can't accidentally submit the previous server-side draft.
+    draftQueue.enqueue({
+      ...(['text', 'mixed', 'document'].includes(assignment.assignmentType) ? { textResponse: text } : {}),
+      ...(['coding', 'mixed'].includes(assignment.assignmentType) ? { code } : {}),
+    });
+    await flushAll();
     await api.post(`assignments/${assignmentId}/my-submission/submit`);
     await load();
   });
@@ -102,7 +137,7 @@ const StudentAssignmentView: React.FC<{ assignmentId: string; onBack: () => void
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-3"><Button variant="ghost" onClick={onBack} icon={<ArrowLeft size={14} />}>Assignments</Button><h3 className="text-xl font-semibold">{assignment.title}</h3><Badge tone={st.tone}>{st.label}</Badge></div>
+      <div className="flex flex-wrap items-center gap-3"><Button variant="ghost" disabled={!!busy} onClick={() => void run('back', async () => { await flushAll(); onBack(); })} icon={<ArrowLeft size={14} />}>Assignments</Button><h3 className="text-xl font-semibold">{assignment.title}</h3><Badge tone={st.tone}>{st.label}</Badge></div>
       <Card className="space-y-3">
         <p className="flex flex-wrap items-center gap-3 text-xs text-ink-2"><span className="flex items-center gap-1"><CalendarClock size={12} /> {assignment.dueAt ? `Due ${formatDateTime(assignment.dueAt)}` : 'No deadline'}</span><span>{assignment.totalMarks} marks</span>{overdue && (assignment.latePolicy.allowLate ? <Badge tone="amber">Late work accepted · −{assignment.latePolicy.penaltyPercentPerDay}%/day</Badge> : <Badge tone="red">Deadline passed</Badge>)}</p>
         {assignment.instructions && <p className="whitespace-pre-wrap text-sm leading-6">{assignment.instructions}</p>}
@@ -121,7 +156,7 @@ const StudentAssignmentView: React.FC<{ assignmentId: string; onBack: () => void
       {['text', 'mixed', 'document'].includes(type) && (
         <Card className="space-y-2">
           <p className="text-meta font-bold text-ink-2">{type === 'document' ? 'Notes for your teacher (optional)' : 'Your answer'}</p>
-          <textarea rows={type === 'document' ? 3 : 10} disabled={!editable} value={text} onChange={(e) => { setText(e.target.value); autosave({ textResponse: e.target.value }); }} className={inputClass} placeholder="Write here. Your work saves automatically." />
+          <textarea rows={type === 'document' ? 3 : 10} disabled={!editable || !!busy} value={text} onChange={(e) => { setText(e.target.value); autosave({ textResponse: e.target.value }); }} className={inputClass} placeholder="Write here. Your work saves automatically." />
         </Card>
       )}
 
@@ -131,12 +166,12 @@ const StudentAssignmentView: React.FC<{ assignmentId: string; onBack: () => void
           {(submission?.files ?? []).map((f) => (
             <div key={f.id} className="flex items-center gap-2 rounded-button border border-line px-3 py-2 text-sm "><Paperclip size={13} /><span className="flex-1 truncate">{f.name}</span><span className="text-xs text-ink-2">{Math.round(f.size / 1024)} KB</span>
               <button type="button" aria-label="Download" onClick={() => void openDownload(`assignments/${assignmentId}/my-submission/files/${f.id}/download`)} className="p-1 text-ink-2 hover:text-primary"><Download size={14} /></button>
-              {editable && <button type="button" aria-label="Remove" onClick={() => void run('del', async () => { await api.del(`assignments/${assignmentId}/my-submission/files/${f.id}`); await load(); })} className="p-1 text-ink-2 hover:text-danger-ink"><Trash2 size={14} /></button>}
+              {editable && <button type="button" disabled={!!busy} aria-label="Remove" onClick={() => void run('del', async () => { await flushAll(); await api.del(`assignments/${assignmentId}/my-submission/files/${f.id}`); await load(); })} className="p-1 text-ink-2 hover:text-danger-ink"><Trash2 size={14} /></button>}
             </div>
           ))}
           {editable && (submission?.files.length ?? 0) < assignment.maxFiles && (
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-button border border-dashed border-line px-4 py-3 text-xs font-bold text-ink-2 ">{busy === 'upload' ? 'Uploading…' : <><FileUp size={14} /> Upload a file</>}
-              <input type="file" className="sr-only" accept={assignment.acceptedFileTypes.map((e) => `.${e}`).join(',')} onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ''; }} />
+              <input type="file" disabled={!!busy} className="sr-only" accept={assignment.acceptedFileTypes.map((e) => `.${e}`).join(',')} onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ''; }} />
             </label>
           )}
         </Card>
@@ -150,10 +185,10 @@ const StudentAssignmentView: React.FC<{ assignmentId: string; onBack: () => void
               languages={assignment.coding.languages}
               starterCode={assignment.coding.starterCode}
               value={code}
-              onChange={(v) => { setCode(v); if (editable) autosave({ code: v }); else if (canReopen) { setSaveState('saving'); window.clearTimeout(timer.current); timer.current = window.setTimeout(() => { api.put('code/workspace', { assignmentId, ...v }).then(() => setSaveState('saved')).catch(() => setSaveState('error')); }, 900); } }}
+              onChange={(v) => { if (busy) return; setCode(v); if (editable) autosave({ code: v }); else if (canReopen) workspaceQueue.enqueue(v); }}
               runContext={{ contextType: 'assignment', contextId: assignmentId }}
               sampleTestCases={(assignment.testCases ?? []).map((t) => ({ input: t.input, expectedOutput: t.expectedOutput }))}
-              readOnly={!editable && !canReopen}
+              readOnly={!!busy || (!editable && !canReopen)}
               saveState={saveState}
             />
           </Suspense>
@@ -162,8 +197,9 @@ const StudentAssignmentView: React.FC<{ assignmentId: string; onBack: () => void
 
       <div className="flex flex-wrap items-center justify-end gap-3">
         {saveState !== 'idle' && editable && <span className="text-meta font-bold text-ink-2">{saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? 'Draft saved' : 'Not saved'}</span>}
-        {canReopen && <Button variant="secondary" loading={busy === 'reopen'} onClick={() => void run('reopen', async () => { await api.post(`assignments/${assignmentId}/my-submission/reopen`); await load(); })} icon={<Pencil size={14} />}>Edit submission</Button>}
-        {editable && <Button variant="student" loading={busy === 'submit'} onClick={async () => { if (await askConfirm({ title: 'Submit your work?', body: assignment.allowResubmission ? 'You can still edit it until your teacher grades it.' : 'You won’t be able to change it after submitting.', confirmLabel: 'Submit' })) void submit(); }} icon={<Send size={14} />}>{submission?.revision ? 'Resubmit' : 'Submit'}</Button>}
+        {saveState === 'error' && <Button variant="secondary" disabled={!!busy} onClick={() => void run('retry', flushAll)}>Retry save</Button>}
+        {canReopen && <Button variant="secondary" disabled={!!busy} loading={busy === 'reopen'} onClick={() => void run('reopen', async () => { await flushAll(); const reopened = await api.post<{ submission: Submission | null }>(`assignments/${assignmentId}/my-submission/reopen`); setSubmission(reopened.submission); if (code) { draftQueue.enqueue({ code }); await draftQueue.flush(); } await load(); })} icon={<Pencil size={14} />}>Edit submission</Button>}
+        {editable && <Button variant="student" disabled={!!busy} loading={busy === 'submit'} onClick={async () => { if (await askConfirm({ title: 'Submit your work?', body: assignment.allowResubmission ? 'You can still edit it until your teacher grades it.' : 'You won’t be able to change it after submitting.', confirmLabel: 'Submit' })) void submit(); }} icon={<Send size={14} />}>{submission?.revision ? 'Resubmit' : 'Submit'}</Button>}
       </div>
       {submission?.submittedAt && <p className="text-right text-xs text-ink-2">Last submitted {formatDateTime(submission.submittedAt)}{submission.isLate ? ' (late)' : ''}</p>}
     </div>

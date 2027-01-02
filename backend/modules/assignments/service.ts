@@ -118,7 +118,7 @@ export async function createAssignment(classroomId: string, user: AuthedUser, ra
     classroom_id: classroomId, created_by: user.id, title: input.title, description: input.description ?? null, instructions: input.instructions ?? null,
     assignment_type: input.assignmentType, available_from: input.availableFrom ?? null, due_at: input.dueAt ?? null, total_marks: input.totalMarks,
     late_policy: input.latePolicy, accepted_file_types: input.acceptedFileTypes, max_file_size_mb: input.maxFileSizeMb, max_files: input.maxFiles,
-    allow_resubmission: input.allowResubmission, coding: input.coding ?? null, status: 'draft',
+    allow_resubmission: input.allowResubmission, coding: input.coding ?? null, status: 'draft', updated_at: new Date().toISOString(),
   }).select(COLUMNS).single();
   if (error) dbFail('create assignment', error);
   if (input.testCases?.length) await replaceAssignmentCases((data as any).id, input.testCases);
@@ -127,7 +127,8 @@ export async function createAssignment(classroomId: string, user: AuthedUser, ra
 }
 
 async function replaceAssignmentCases(assignmentId: string, cases: NonNullable<z.infer<typeof assignmentSchema>['testCases']>) {
-  await db().from('coding_test_cases').delete().eq('assignment_id', assignmentId);
+  const { error: removeError } = await db().from('coding_test_cases').delete().eq('assignment_id', assignmentId);
+  if (removeError) dbFail('remove old assignment cases', removeError);
   if (!cases.length) return;
   const { error } = await db().from('coding_test_cases').insert(cases.map((c, i) => ({ assignment_id: assignmentId, position: i, input: c.input, expected_output: c.expectedOutput, is_hidden: c.isHidden, weight: c.weight })));
   if (error) dbFail('assignment cases', error);
@@ -137,15 +138,19 @@ export async function updateAssignment(id: string, user: AuthedUser, raw: unknow
   const { assignment } = await teacherAssignment(id, user);
   if (assignment.status === 'archived') throw conflict('Archived assignments cannot be edited.');
   const input = assignmentSchema.innerType().partial().parse(raw);
-  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  // PATCH must validate the effective full assignment, not just the provided
+  // fields. Explicit null remains meaningful for dates and coding.
+  assignmentSchema.parse({ ...view(assignment), ...input });
+  const patch: Record<string, unknown> = { updated_at: nextUpdatedAt(assignment.updated_at) };
   const map: Record<string, string> = { title: 'title', description: 'description', instructions: 'instructions', assignmentType: 'assignment_type', availableFrom: 'available_from', dueAt: 'due_at', totalMarks: 'total_marks', latePolicy: 'late_policy', acceptedFileTypes: 'accepted_file_types', maxFileSizeMb: 'max_file_size_mb', maxFiles: 'max_files', allowResubmission: 'allow_resubmission', coding: 'coding' };
   for (const [k, col] of Object.entries(map)) if ((input as any)[k] !== undefined) patch[col] = (input as any)[k];
   if (input.assignmentType && input.assignmentType !== assignment.assignment_type) {
     const { count } = await db().from('assignment_submissions').select('id', { count: 'exact', head: true }).eq('assignment_id', id).neq('status', 'draft');
     if ((count ?? 0) > 0) throw conflict('Students have submitted work, so the assignment type can no longer change.');
   }
-  const { error } = await db().from('assignments').update(patch).eq('id', id);
+  const { data: updated, error } = await db().from('assignments').update(patch).eq('id', id).eq('status', assignment.status).eq('updated_at', assignment.updated_at).select('id');
   if (error) dbFail('update assignment', error);
+  if (!updated?.length) throw conflict('This assignment changed. Refresh before editing.');
   if (input.testCases) await replaceAssignmentCases(id, input.testCases);
   await audit({ actor: user.id, classroomId: assignment.classroom_id, entityType: 'assignment', entityId: id, action: 'update', details: { fields: Object.keys(patch) } });
   return getAssignment(id, user);
@@ -154,7 +159,7 @@ export async function updateAssignment(id: string, user: AuthedUser, raw: unknow
 export async function setAssignmentStatus(id: string, user: AuthedUser, action: 'publish' | 'unpublish' | 'close' | 'reopen' | 'archive') {
   const { assignment } = await teacherAssignment(id, user);
   const now = new Date().toISOString();
-  const patch: Record<string, unknown> = { updated_at: now };
+  const patch: Record<string, unknown> = { updated_at: nextUpdatedAt(assignment.updated_at) };
   if (action === 'publish') {
     if (!['draft', 'closed'].includes(assignment.status)) throw conflict('This assignment is already published.');
     if (['coding', 'mixed'].includes(assignment.assignment_type) && !assignment.coding?.languages?.length) throw badRequest('Choose at least one programming language before publishing.');
@@ -166,8 +171,9 @@ export async function setAssignmentStatus(id: string, user: AuthedUser, action: 
   } else if (action === 'close') patch.status = 'closed';
   else if (action === 'reopen') patch.status = 'published';
   else patch.status = 'archived';
-  const { error } = await db().from('assignments').update(patch).eq('id', id);
+  const { data: updated, error } = await db().from('assignments').update(patch).eq('id', id).eq('status', assignment.status).eq('updated_at', assignment.updated_at).select('id');
   if (error) dbFail(`assignment ${action}`, error);
+  if (!updated?.length) throw conflict('This assignment changed. Refresh before changing its status.');
   await audit({ actor: user.id, classroomId: assignment.classroom_id, entityType: 'assignment', entityId: id, action });
   if (action === 'publish') {
     await notifyClassroom({ kind: 'assignment.published', assignmentId: id, classroomId: assignment.classroom_id, title: assignment.title, dueAt: assignment.due_at ?? null, totalMarks: assignment.total_marks ?? null });
@@ -255,7 +261,7 @@ function submissionView(s: any, files: any[], includeGrades: boolean) {
 async function ensureDraft(assignment: AssignmentRow, user: AuthedUser, enrollmentId: string) {
   const { data: existing } = await db().from('assignment_submissions').select(SUB_COLUMNS).eq('assignment_id', assignment.id).eq('student_user_id', user.id).maybeSingle();
   if (existing) return existing as any;
-  const { data, error } = await db().from('assignment_submissions').insert({ assignment_id: assignment.id, classroom_id: assignment.classroom_id, student_user_id: user.id, student_record_id: enrollmentId, status: 'draft' }).select(SUB_COLUMNS).single();
+  const { data, error } = await db().from('assignment_submissions').insert({ assignment_id: assignment.id, classroom_id: assignment.classroom_id, student_user_id: user.id, student_record_id: enrollmentId, status: 'draft', updated_at: new Date().toISOString() }).select(SUB_COLUMNS).single();
   if (error) {
     if (error.code === '23505') return (await db().from('assignment_submissions').select(SUB_COLUMNS).eq('assignment_id', assignment.id).eq('student_user_id', user.id).single()).data as any;
     dbFail('create submission', error);
@@ -286,20 +292,15 @@ export async function saveDraft(id: string, user: AuthedUser, raw: unknown) {
   if (input.code && !(assignment.coding?.languages ?? []).includes(input.code.language)) throw badRequest('That language is not allowed for this assignment.');
   const submission = await ensureDraft(assignment, user, enrollment.id);
   assertEditable(assignment, submission);
-  // Saving after submission keeps the submitted copy untouched until the student resubmits.
-  if (submission.status !== 'draft') {
-    if (input.code) {
-      const { saveAssignmentWorkspace } = await import('../coding/service');
-      await saveAssignmentWorkspace(user, { assignmentId: id, ...input.code });
-    }
-    return { savedAt: new Date().toISOString(), workingCopyOnly: true };
-  }
-  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  // The independent coding workspace endpoint may save a working copy.
+  // Never acknowledge a write to the submitted answer that was not persisted.
+  if (submission.status !== 'draft') throw conflict('Choose "Edit submission" before changing your submitted answer.');
+  const patch: Record<string, unknown> = {};
   if (input.textResponse !== undefined) patch.text_response = input.textResponse;
   if (input.code !== undefined) patch.code = input.code;
-  const { error } = await db().from('assignment_submissions').update(patch).eq('id', submission.id);
-  if (error) dbFail('save draft', error);
-  return { savedAt: patch.updated_at };
+  const { won, updatedAt } = await mutateSubmission(submission, patch, 'save draft');
+  if (!won) throw conflict('Your submission changed in another request. Refresh before saving again.');
+  return { savedAt: updatedAt };
 }
 
 export async function uploadSubmissionFile(id: string, user: AuthedUser, request: Request) {
@@ -337,6 +338,20 @@ export async function deleteSubmissionFile(id: string, fileId: string, user: Aut
   return { deleted: true };
 }
 
+/** Compare-and-set one submission row without changing submission revision semantics.
+ * Advance the timestamp even for multiple writes in the same millisecond. The
+ * returned-row check detects a competing save, submit, reopening or grade.
+ */
+function nextUpdatedAt(previous: string) {
+  return new Date(Math.max(Date.now(), Date.parse(previous) + 1)).toISOString();
+}
+async function mutateSubmission(submission: { id: string; status: string; revision: number; updated_at: string }, patch: Record<string, unknown>, operation: string) {
+  const updatedAt = nextUpdatedAt(submission.updated_at);
+  const { data, error } = await db().from('assignment_submissions').update({ ...patch, updated_at: updatedAt }).eq('id', submission.id).eq('status', submission.status).eq('revision', submission.revision).eq('updated_at', submission.updated_at).select('id');
+  if (error) dbFail(operation, error);
+  return { won: Boolean(data?.length), updatedAt };
+}
+
 /** Re-opens a submitted (not yet evaluated) submission for editing before the deadline. */
 export async function reopenMySubmission(id: string, user: AuthedUser) {
   const { assignment } = await studentContext(id, user);
@@ -344,8 +359,9 @@ export async function reopenMySubmission(id: string, user: AuthedUser) {
   if (!submission) throw notFound('Submission not found.');
   if (!['submitted', 'late'].includes(submission.status)) throw conflict('Only submitted work can be edited.');
   assertEditable(assignment, submission);
+  const { won } = await mutateSubmission(submission, { status: 'draft' }, 'reopen submission');
+  if (!won) throw conflict('This submission changed. Refresh before reopening.');
   await db().from('assignment_submission_history').insert({ submission_id: submission.id, revision: submission.revision, action: 'reopened', actor_user_id: user.id, snapshot: { textResponse: submission.text_response, code: submission.code, submittedAt: submission.submitted_at } });
-  await db().from('assignment_submissions').update({ status: 'draft', updated_at: new Date().toISOString() }).eq('id', submission.id);
   return mySubmission(id, user);
 }
 
@@ -366,10 +382,14 @@ export async function submitMine(id: string, user: AuthedUser) {
   const now = new Date();
   const late = lateness(assignment.due_at, now, assignment.late_policy);
   const revision = (submission.revision ?? 0) + 1;
-  // Conditional update guarantees a single submission even with double clicks.
-  const { data: updated, error } = await db().from('assignment_submissions').update({ status: late.isLate ? 'late' : 'submitted', submitted_at: now.toISOString(), is_late: late.isLate, late_days: late.lateDays, penalty_percent: late.penaltyPercent, revision, updated_at: now.toISOString() }).eq('id', submission.id).eq('status', 'draft').select('id');
-  if (error) dbFail('submit assignment', error);
-  if (!updated?.length) return { alreadySubmitted: true, ...(await mySubmission(id, user)) };
+  // Freeze exactly the revision/contents validated above. A racing draft save
+  // must not be lost, or cause the history snapshot to disagree with the row.
+  const { won } = await mutateSubmission(submission, { status: late.isLate ? 'late' : 'submitted', submitted_at: now.toISOString(), is_late: late.isLate, late_days: late.lateDays, penalty_percent: late.penaltyPercent, revision }, 'submit assignment');
+  if (!won) {
+    const fresh = await mySubmission(id, user);
+    if (fresh.submission && fresh.submission.status !== 'draft') return { alreadySubmitted: true, ...fresh };
+    throw conflict('Your draft changed during submission. Refresh and submit the latest version.');
+  }
   await db().from('assignment_submission_history').insert({ submission_id: submission.id, revision, action: 'submitted', actor_user_id: user.id, snapshot: { textResponse: submission.text_response, code: submission.code, fileCount: (files ?? []).length, isLate: late.isLate } });
   await audit({ actor: user.id, classroomId: assignment.classroom_id, entityType: 'assignment_submission', entityId: submission.id, action: 'submit', details: { late: late.isLate, revision } });
   return { alreadySubmitted: false, ...(await mySubmission(id, user)) };
@@ -437,8 +457,8 @@ export async function gradeSubmission(submissionId: string, user: AuthedUser, ra
   const penalty = input.waiveLatePenalty ? 0 : Number(submission.penalty_percent ?? 0);
   const finalScore = Math.round(input.score * (1 - penalty / 100) * 100) / 100;
   const now = new Date().toISOString();
-  const { error } = await db().from('assignment_submissions').update({ score: input.score, penalty_percent: penalty, final_score: finalScore, feedback: input.feedback ?? null, evaluated_by: user.id, evaluated_at: now, status: input.returnToStudent ? 'returned' : 'evaluated', returned_at: input.returnToStudent ? now : null, updated_at: now }).eq('id', submissionId);
-  if (error) dbFail('grade submission', error);
+  const { won } = await mutateSubmission(submission, { score: input.score, penalty_percent: penalty, final_score: finalScore, feedback: input.feedback ?? null, evaluated_by: user.id, evaluated_at: now, status: input.returnToStudent ? 'returned' : 'evaluated', returned_at: input.returnToStudent ? now : null }, 'grade submission');
+  if (!won) throw conflict('This submission changed while you were grading. Refresh and review the latest version.');
   await db().from('assignment_submission_history').insert({ submission_id: submissionId, revision: submission.revision, action: input.returnToStudent ? 'returned' : 'evaluated', actor_user_id: user.id, snapshot: { score: input.score, finalScore, feedback: input.feedback ?? null } });
   await audit({ actor: user.id, classroomId: assignment.classroom_id, entityType: 'assignment_submission', entityId: submissionId, action: 'grade', details: { score: input.score, finalScore } });
   return getSubmission(submissionId, user);

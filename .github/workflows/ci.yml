@@ -28,7 +28,7 @@ jobs:
           NC_PLAYWRIGHT_CHANNEL: chromium
         run: npm run test:local-runner
       - name: Exam reliability regression tests
-        run: node --import tsx --test scripts/test-answer-queue.ts scripts/test-monitor-polling.ts scripts/test-local-coding-grade.ts scripts/test-generated-options.ts scripts/test-password-recovery.ts
+        run: node --import tsx --test scripts/test-answer-queue.ts scripts/test-monitor-polling.ts scripts/test-local-coding-grade.ts scripts/test-generated-options.ts scripts/test-password-recovery.ts scripts/test-assignment-draft-queue.ts
       - name: Teacher local grading browser test
         env:
           NC_PLAYWRIGHT_CHANNEL: chromium
