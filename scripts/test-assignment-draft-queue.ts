@@ -61,4 +61,3 @@ test('network failure retains all dirty fields and newer edits for explicit retr
   assert.equal(states.at(-1), 'saved');
   assert.equal(q.hasUnsaved(), false);
 });
-
