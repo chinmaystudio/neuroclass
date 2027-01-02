@@ -72,7 +72,7 @@ export const api = {
   del: <T,>(path: string) => request<T>('DELETE', path),
   /** For older non-versioned routes such as /api/ai/generate-test. */
   getLegacy: <T,>(path: string) => request<T>('GET', path, undefined, { absolute: true }),
-  postLegacy: <T,>(path: string, body: unknown) => request<T>('POST', path, body, { absolute: true }),
+  postLegacy: <T,>(path: string, body: unknown, signal?: AbortSignal) => request<T>('POST', path, body, { absolute: true, signal }),
   upload: <T,>(path: string, file: Blob, fileName = 'upload', fields?: Record<string, string>) => {
     const form = new FormData();
     form.append('file', file, fileName);
