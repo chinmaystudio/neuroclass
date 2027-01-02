@@ -53,6 +53,9 @@ export class AnswerQueue {
   };
   getSnapshot = () => this.snapshot;
   hasPending = () => Object.keys(this.pending).length > 0;
+  matchesReceipt = (revisions?: Record<string, number>) =>
+    Boolean(revisions && typeof revisions === 'object' && !Array.isArray(revisions) &&
+      !this.hasPending() && Object.entries(this.revisions).every(([id, revision]) => revisions[id] === revision));
   localValue = (id: string) => this.pending[id];
 
   setActive(enabled: boolean, onTerminal: (() => void) | null = null) {

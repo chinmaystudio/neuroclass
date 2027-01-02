@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { retryStorage } from './retryStorage';
 import { api } from '../lms/api';
 import { AnswerQueue, type AnswerEntry } from './answerQueue';
 
@@ -8,21 +9,15 @@ export type { SaveState } from './answerQueue';
  * Cloud autosave with a local retry buffer, scoped to one attempt.
  * Pending edits stay in storage until the server confirms the exact revision.
  */
-export function useAnswerQueue(attemptId: string | null, initialRevisions: Record<string, number>, onTimeUp: () => void, active = true) {
+export function useAnswerQueue(attemptId: string | null, initialRevisions: Record<string, number>, onTimeUp: () => void, active = true, scope?: string) {
   const timeUp = useRef(onTimeUp);
   useEffect(() => { timeUp.current = onTimeUp; }, [onTimeUp]);
-  const key = attemptId ? `neuroclass:exam-queue:${attemptId}` : null;
   const queue = useMemo(() => new AnswerQueue({
     initialRevisions,
-    read: () => key ? localStorage.getItem(key) : null,
-    write: (data) => {
-      if (!key) return;
-      if (data === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, data);
-    },
+    ...retryStorage(attemptId, scope),
     send: (id, entry) => api.put<{ saved: boolean; stale?: boolean; revision: number }>(`attempts/${attemptId}/answers/${id}`, entry),
   // Revisions can arrive after first render; merge them below without replacing unsent work.
-  }), [attemptId, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [attemptId, scope]); // eslint-disable-line react-hooks/exhaustive-deps
   const snapshot = useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot);
   useEffect(() => queue.mergeRevisions(initialRevisions), [queue, initialRevisions]);
   const timer = useRef<{ queue: AnswerQueue; id: number } | null>(null);
@@ -72,5 +67,5 @@ export function useAnswerQueue(attemptId: string | null, initialRevisions: Recor
     queue.clear();
   }, [queue]);
 
-  return { save, flush, clear, ...snapshot, localValue: queue.localValue, hasPending: queue.hasPending };
+  return { save, flush, clear, ...snapshot, localValue: queue.localValue, hasPending: queue.hasPending, matchesReceipt: queue.matchesReceipt };
 }

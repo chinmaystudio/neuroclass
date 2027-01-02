@@ -12,7 +12,7 @@ URL="${ADMIN%/*}/$DB"
 psql "$URL" -q -v ON_ERROR_STOP=1 -f "$ROOT/backend/tests/integration/supabase-stub.sql"
 psql "$URL" -q -v ON_ERROR_STOP=1 -f "$ROOT/backend/tests/integration/prod-schema-snapshot.sql"
 psql "$URL" -q -v ON_ERROR_STOP=1 -f "${SEED_FILE:-$ROOT/backend/tests/integration/seed-prod-like.sql}"
-for f in "$ROOT"/supabase/migrations/20261105*.sql "$ROOT"/supabase/migrations/20270102000100_exam_reliability.sql; do
+for f in "$ROOT"/supabase/migrations/20261105*.sql "$ROOT"/supabase/migrations/20270102000100_exam_reliability.sql "$ROOT"/supabase/migrations/20270102000200_exam_security.sql; do
   psql "$URL" -q -v ON_ERROR_STOP=1 -f "$f" >/dev/null
 done
 echo "$URL"

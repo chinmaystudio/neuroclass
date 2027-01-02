@@ -24,6 +24,18 @@ function fixture(initialRevisions: Record<string, number> = {}, stored: Record<s
   return { queue, sent, storage: () => storage };
 }
 
+test('desktop completion requires acknowledged local edits and matching receipt revisions', async () => {
+  const { queue } = fixture({ a: 1 });
+  assert.equal(queue.matchesReceipt(), false);
+  assert.equal(queue.matchesReceipt({ a: 2 }), false);
+  queue.save('a', 'edited', false);
+  assert.equal(queue.matchesReceipt({ a: 2 }), false);
+  await queue.flush();
+  queue.clear();
+  assert.equal(queue.matchesReceipt({ a: 1 }), false);
+  assert.equal(queue.matchesReceipt({ a: 2 }), true);
+});
+
 test('resume initializes from server revision and supports later revision updates', async () => {
   const f = fixture({ q: 15 });
   f.queue.mergeRevisions({ q: 20 });

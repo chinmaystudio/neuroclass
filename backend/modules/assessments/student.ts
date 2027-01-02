@@ -6,13 +6,14 @@ import {
   availabilityOf, buildAttemptOrder, computeExpiry, isExpired, readConfig, readSecurity,
   toStudentQuestion, validateResponse, type QuestionRow,
 } from './domain';
-import { durationOf, loadQuestions, loadTest, loadTestCases, loadTestWithAccess, TEST_COLUMNS, type TestRow } from './repo';
+import { assignedQuestions, durationOf, loadQuestions, loadTest, loadTestCases, loadTestWithAccess, TEST_COLUMNS, type TestRow } from './repo';
 import { processGrade } from './grading';
 
 const OPEN = ['calibrating', 'in_progress'];
 const FINISHED = ['submitted', 'auto_submitted', 'evaluated', 'flagged'];
 
 export type AttemptRow = {
+  forward_index: number | null; writer_id: string | null; writer_generation: number; watermark_id: string;
   submission_receipt: { id: string; attemptId: string; submittedAt: string; revisions: Record<string, number> } | null;
   id: string; test_id: string; classroom_id: string; student_id: string; student_record_id: string | null; status: string;
   started_at: string; expires_at: string | null; submitted_at: string | null; attempt_number: number;
@@ -48,7 +49,11 @@ export async function listStudentTests(classroomId: string, user: AuthedUser) {
       durationMinutes: durationOf(t), totalMarks: Number(t.total_marks ?? 0), passingMarks: t.passing_marks === null ? null : Number(t.passing_marks),
       scheduledStart: t.scheduled_start, scheduledEnd: t.scheduled_end, examMode: t.exam_mode ?? 'standard', availability,
       proctored: security.liveProctoring || security.requireIdentityVerification || security.requireCamera,
-      requirements: { camera: security.requireCamera || security.liveProctoring || security.requireIdentityVerification, identity: security.requireIdentityVerification, fullscreen: security.requireFullscreen },
+      requirements: {
+        browserOnly: !config.allowBackNavigation || security.singleDevice || security.watermark ||
+          security.blockClipboard || security.tabSwitchDetection || security.requireCamera ||
+          security.liveProctoring || security.requireIdentityVerification || security.requireFullscreen,
+        camera: security.requireCamera || security.liveProctoring || security.requireIdentityVerification, identity: security.requireIdentityVerification, fullscreen: security.requireFullscreen },
       attemptLimit: config.attemptLimit,
       attemptsUsed,
       openAttemptId: open?.id ?? null,
@@ -79,6 +84,8 @@ async function loadOwnAttempt(attemptId: string, user: AuthedUser): Promise<{ at
   // Identical response whether the attempt is missing or belongs to someone else.
   if (!data || data.student_id !== user.id) throw notFound('Attempt not found.');
   const test = await loadTest(data.test_id);
+  if (OPEN.includes(data.status) && data.writer_id && data.writer_id !== user.examWriter)
+    throw conflict('This attempt is active in another browser. Request a transfer from your teacher.', { transfer: true });
   // Re-check enrolment on every request: removed students lose access immediately.
   await requireStudent(test.classroom_id, user).catch(() => { throw notFound('Attempt not found.'); });
   return { attempt: data as AttemptRow, test };
@@ -100,6 +107,7 @@ export async function startAttempt(testId: string, user: AuthedUser) {
   const used = (mine ?? []).filter((a: any) => a.status !== 'abandoned').length;
   if (used >= config.attemptLimit) throw conflict(`You have used all ${config.attemptLimit} attempt${config.attemptLimit === 1 ? '' : 's'} for this test.`);
 
+  if (security.singleDevice && !user.examWriter) throw conflict('Open this exam in the updated web portal to start a secure session.');
   const questions = await loadQuestions(testId);
   if (!questions.length) throw conflict('This test has no questions yet.');
   const attemptId = crypto.randomUUID();
@@ -110,6 +118,8 @@ export async function startAttempt(testId: string, user: AuthedUser) {
   const insert = await db().from('attempts').insert({
     id: attemptId,
     test_id: testId,
+    paper_version: test.paper_version,
+    writer_id: security.singleDevice ? user.examWriter : null,
     classroom_id: test.classroom_id,
     student_id: user.id,
     student_record_id: access.enrollment.id,
@@ -185,13 +195,14 @@ export async function getAttemptState(attemptId: string, user: AuthedUser) {
   const base = {
     attempt: {
       id: attempt.id, status: attempt.status, attemptNumber: attempt.attempt_number, startedAt: attempt.started_at, expiresAt: attempt.expires_at,
-      receipt: attempt.submission_receipt, identityStatus: attempt.identity_status, consentAt: attempt.consent_at, warningCount: attempt.warning_count,
+      recoveryScope: attempt.watermark_id + '.' + attempt.writer_generation,
+      watermark: security.watermark ? attempt.watermark_id.slice(0,8).toUpperCase() : null, receipt: attempt.submission_receipt, identityStatus: attempt.identity_status, consentAt: attempt.consent_at, warningCount: attempt.warning_count,
     },
     serverTime: new Date().toISOString(),
     test: {
       id: test.id, title: test.title, instructions: test.instructions, description: test.description, durationMinutes: durationOf(test), totalMarks: Number(test.total_marks ?? 0),
       examMode: test.exam_mode ?? 'standard', allowBackNavigation: config.allowBackNavigation,
-      security: { requireCamera: security.requireCamera || security.liveProctoring || security.requireIdentityVerification, requireIdentityVerification: security.requireIdentityVerification, livenessCheck: security.livenessCheck, requireFullscreen: security.requireFullscreen, tabSwitchDetection: security.tabSwitchDetection, blockClipboard: security.blockClipboard, liveProctoring: security.liveProctoring, identityRecheckSeconds: security.identityRecheckSeconds, proctoringFailurePolicy: security.proctoringFailurePolicy, cameraDisconnectPolicy: security.cameraDisconnectPolicy, fullscreenExitPolicy: security.fullscreenExitPolicy, thresholds: security.thresholds },
+      security: { singleDevice: security.singleDevice, watermark: security.watermark, requireCamera: security.requireCamera || security.liveProctoring || security.requireIdentityVerification, requireIdentityVerification: security.requireIdentityVerification, livenessCheck: security.livenessCheck, requireFullscreen: security.requireFullscreen, tabSwitchDetection: security.tabSwitchDetection, blockClipboard: security.blockClipboard, liveProctoring: security.liveProctoring, identityRecheckSeconds: security.identityRecheckSeconds, proctoringFailurePolicy: security.proctoringFailurePolicy, cameraDisconnectPolicy: security.cameraDisconnectPolicy, fullscreenExitPolicy: security.fullscreenExitPolicy, thresholds: security.thresholds },
     },
   };
   // Questions are only revealed once the timer is running.
@@ -200,14 +211,41 @@ export async function getAttemptState(attemptId: string, user: AuthedUser) {
   const questions = await loadQuestions(test.id);
   const byId = new Map(questions.map((q) => [q.id, q]));
   const order = (attempt.question_order?.length ? attempt.question_order : questions.map((q) => q.id)).filter((id) => byId.has(id));
-  const samples = await loadTestCases(questions.filter((q) => q.type === 'coding').map((q) => q.id), false);
+  const position = attempt.forward_index;
+  const visible = position == null ? order : order.slice(position, position + 1);
+  const samples = await loadTestCases(questions.filter((q) => visible.includes(q.id) && q.type === 'coding').map((q) => q.id), false);
   const { data: answers, error: stateError } = await db().from('attempt_answers').select('question_id,response,marked_for_review,revision,saved_at').eq('attempt_id', attemptId);
   if (stateError) dbFail('resume answers', stateError);
   return {
     ...base,
-    questions: order.map((id) => toStudentQuestion(byId.get(id)!, attempt.option_order?.[id], samples.filter((s) => s.question_id === id))),
-    answers: Object.fromEntries((answers ?? []).map((a: any) => [a.question_id, { response: a.response, markedForReview: a.marked_for_review, revision: a.revision, savedAt: a.saved_at }])),
+    ...(position == null ? {} : { forward: {
+      position, total: order.length,
+      previousAnswered: (answers ?? []).filter((a: any) => a.response != null && order.indexOf(a.question_id) < position).length,
+    } }),
+    questions: visible.map((id) => toStudentQuestion(byId.get(id)!, attempt.option_order?.[id], samples.filter((s) => s.question_id === id))),
+    answers: Object.fromEntries((answers ?? []).filter((a: any) => visible.includes(a.question_id)).map((a: any) => [a.question_id, { response: a.response, markedForReview: a.marked_for_review, revision: a.revision, savedAt: a.saved_at }])),
   };
+}
+
+// The current question ID makes a retry safe after a lost response. A stale
+// tab can refresh the current question, but cannot skip another question.
+export async function advanceQuestion(attemptId: string, user: AuthedUser, raw: unknown) {
+  const { questionId } = z.object({ questionId: z.string().uuid() }).parse(raw);
+  const { attempt, test } = await loadOwnAttempt(attemptId, user);
+  const pos = attempt.forward_index;
+  if (pos == null || attempt.status !== 'in_progress' || readConfig(test.config).allowBackNavigation)
+    throw conflict('This attempt cannot advance.');
+  if (isExpired(attempt.expires_at, new Date(), 0)) throw conflict('Time is up.');
+  if (attempt.question_order[pos] !== questionId) {
+    if (pos > 0 && attempt.question_order[pos - 1] === questionId) return getAttemptState(attemptId, user);
+    throw conflict('Reload this attempt to continue.');
+  }
+  if (pos + 1 >= attempt.question_order.length) throw conflict('This is the final question.');
+  const { error } = await db().from('attempts').update({ forward_index: pos + 1 })
+    .eq('id', attemptId).eq('writer_generation', attempt.writer_generation)
+    .eq('forward_index', pos).eq('status', 'in_progress').select('id');
+  if (error) dbFail('advance question', error);
+  return getAttemptState(attemptId, user);
 }
 
 const answerSchema = z.object({
@@ -226,6 +264,8 @@ export async function saveAnswer(attemptId: string, questionId: string, user: Au
     await finalizeAttempt(attempt, test, 'timeout');
     throw conflict('Time is up. Your saved answers have been submitted.', { status: 'auto_submitted' });
   }
+  if (attempt.forward_index != null && attempt.question_order[attempt.forward_index] !== questionId)
+    throw conflict('Only the current question accepts changes.');
   if (!attempt.question_order.includes(questionId)) throw notFound('Question not found in this attempt.');
   const { data: question, error: questionError } = await db().from('test_questions').select('id,type').eq('id', questionId).eq('test_id', test.id).maybeSingle();
   if (questionError) dbFail('read question', questionError);
@@ -254,12 +294,13 @@ export async function saveAnswer(attemptId: string, questionId: string, user: Au
       return { saved: false, stale: true, revision: existing.revision };
     }
     const revision = input.revision ?? (existing?.revision ?? 0) + 1;
-    const row = { response, marked_for_review: input.markedForReview, revision, saved_at: new Date().toISOString() };
+    const row = { writer_generation: attempt.writer_generation, response, marked_for_review: input.markedForReview, revision, saved_at: new Date().toISOString() };
     const result = existing
       ? await db().from('attempt_answers').update(row).eq('id', existing.id).eq('revision', existing.revision).select('id')
       : await db().from('attempt_answers').insert({ attempt_id: attemptId, question_id: questionId, ...row }).select('id');
     if (result.error) {
       if (result.error.code === '23505') continue;
+      if (result.error.code === 'NC003') throw conflict('The active session or question changed. Reload to continue.');
       dbFail('save answer', result.error);
     }
     if (!result.data?.length) continue;
@@ -298,9 +339,9 @@ export async function submitAttempt(attemptId: string, user: AuthedUser) {
 
 /** The receipt and grading job commit together, before any external grading. */
 export async function finalizeAttempt(attempt: AttemptRow, test: TestRow, source: 'student' | 'timeout'): Promise<boolean> {
-  const { data: won, error } = await db().rpc('nc_submit_exam', {
-    p_id: attempt.id, p_student: attempt.student_id, p_timeout_only: source === 'timeout',
-  });
+  const { data: won, error } = source === 'timeout'
+    ? await db().rpc('nc_submit_exam', { p_id: attempt.id, p_student: attempt.student_id, p_timeout_only: true })
+    : await db().rpc('nc_submit_session', { p_id: attempt.id, p_student: attempt.student_id, p_writer: attempt.writer_id });
   if (error) dbFail('submit exam', error);
   if (!won) return false;
   const reason = isExpired(attempt.expires_at) ? 'timeout' : source;
@@ -329,8 +370,9 @@ export async function attemptResult(attemptId: string, user: AuthedUser) {
   if (error) dbFail('check review eligibility', error);
   if (!review) return { ...summary, reviewPending: true, breakdown: [] };
   const config = readConfig(test.config);
-  const questions = await loadQuestions(test.id);
-  const { data: answers } = await db().from('attempt_answers').select('question_id,response,awarded_marks,feedback,evaluation').eq('attempt_id', attemptId);
+  const questions = await assignedQuestions(test, attemptId, attempt.question_order);
+  const { data: answers, error: resultError } = await db().from('attempt_answers').select('question_id,response,awarded_marks,feedback,evaluation').eq('attempt_id', attemptId);
+  if (resultError) dbFail('load grade breakdown', resultError);
   const byQ = new Map((answers ?? []).map((a: any) => [a.question_id, a]));
   return {
     ...view,
@@ -365,3 +407,19 @@ export async function submitAppeal(attemptId: string, user: AuthedUser, raw: unk
 }
 
 export { loadOwnAttempt };
+
+export async function requestTransfer(testId: string, user: AuthedUser) {
+  const { access } = await loadTestWithAccess(testId, user);
+  if (access.role !== 'student' || !user.examWriter) throw forbidden('Use the web portal.');
+  const { data: row, error } = await db().from('attempts').select('id,writer_id,writer_generation')
+    .eq('test_id', testId).eq('student_id', user.id).in('status', OPEN).maybeSingle();
+  if (error) dbFail('find active exam', error);
+  if (!row?.writer_id || row.writer_id === user.examWriter) throw conflict('Reload the exam to check its status.');
+  const code = crypto.randomUUID();
+  const { data, error: failure } = await db().from('attempts')
+    .update({ requested_writer: user.examWriter, request_code: code, requested_at: new Date().toISOString() })
+    .eq('id', row.id).eq('writer_generation', row.writer_generation).in('status', OPEN).select('id').maybeSingle();
+  if (failure) dbFail('request exam transfer', failure);
+  if (!data) throw conflict('Reload the exam to check its status.');
+  return { code: code.slice(0,8).toUpperCase() };
+}

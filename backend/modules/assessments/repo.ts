@@ -75,6 +75,21 @@ export async function loadQuestions(testId: string): Promise<QuestionRow[]> {
   return (inserted.data ?? []) as unknown as QuestionRow[];
 }
 
+export async function assignedQuestions(test: TestRow, attemptId: string, order?: string[]) {
+  const all = await loadQuestions(test.id);
+  if (readConfig(test.config).variantsPerSlot === 1) return all;
+  if (!order) {
+    const { data, error } = await db().from('attempts').select('question_order').eq('id', attemptId).eq('test_id', test.id).single();
+    if (error) dbFail('read assigned questions', error);
+    order = data?.question_order;
+  }
+  const chosen = new Set(order);
+  const rows = all.filter(q => chosen.has(q.id));
+  if (rows.length !== chosen.size || rows.length * readConfig(test.config).variantsPerSlot !== all.length)
+    throw new Error('Incomplete attempt paper');
+  return rows;
+}
+
 export async function loadTestCases(questionIds: string[], includeHidden: boolean) {
   if (!questionIds.length) return [] as Array<{ id: string; question_id: string; input: string; expected_output: string; is_hidden: boolean; weight: number; position: number }>;
   let query = db().from('coding_test_cases').select('id,question_id,input,expected_output,is_hidden,weight,position').in('question_id', questionIds).order('position');

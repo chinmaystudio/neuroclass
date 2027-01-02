@@ -13,7 +13,7 @@ type Props = { classroomId: string; testId: string | null; onClose: (changed: bo
 type Step = 'details' | 'questions' | 'security' | 'publish';
 
 type Meta = { title: string; subject: string; description: string; instructions: string; durationMinutes: number; passingMarks: number | null; examMode: 'standard' | 'coding'; scheduledStart: string; scheduledEnd: string; config: TestConfig; security: SecurityConfig };
-const emptyMeta: Meta = { title: '', subject: '', description: '', instructions: '', durationMinutes: 45, passingMarks: null, examMode: 'standard', scheduledStart: '', scheduledEnd: '', config: DEFAULT_CONFIG, security: DEFAULT_SECURITY };
+const emptyMeta: Meta = { title: '', subject: '', description: '', instructions: '', durationMinutes: 45, passingMarks: null, examMode: 'standard', scheduledStart: '', scheduledEnd: '', config: DEFAULT_CONFIG, security: { ...DEFAULT_SECURITY, singleDevice: true, watermark: true } };
 
 export const TestEditor: React.FC<Props> = ({ classroomId, testId: initialId, onClose }) => {
   const askConfirm = useConfirm();
@@ -44,7 +44,8 @@ export const TestEditor: React.FC<Props> = ({ classroomId, testId: initialId, on
   }, [initialId]);
 
   const locked = Boolean(detail?.questionsLocked);
-  const totalMarks = useMemo(() => questions.reduce((s, q) => s + (Number(q.marks) || 0), 0), [questions]);
+  const width = meta.config.variantsPerSlot ?? 1;
+  const totalMarks = useMemo(() => questions.filter((_, i) => i % width === 0).reduce((s, q) => s + (Number(q.marks) || 0), 0), [questions, width]);
   const problems = useMemo(() => questions.map(questionProblems), [questions]);
   const invalidCount = problems.filter((p) => p.length).length;
 
@@ -161,7 +162,12 @@ export const TestEditor: React.FC<Props> = ({ classroomId, testId: initialId, on
           <div className="grid gap-3 md:grid-cols-2">
             <Field label="Attempts allowed"><input type="number" min={1} max={10} disabled={locked} value={meta.config.attemptLimit} onChange={(e) => setCfg({ attemptLimit: Number(e.target.value) })} className={inputClass} /></Field>
             <Field label="Late network grace (seconds)" hint="Accepts answers already in flight when time runs out"><input type="number" min={0} max={120} disabled={locked} value={meta.config.submissionGraceSeconds} onChange={(e) => setCfg({ submissionGraceSeconds: Number(e.target.value) })} className={inputClass} /></Field>
-            <Toggle disabled={locked} checked={meta.config.shuffleQuestions} onChange={(v) => setCfg({ shuffleQuestions: v })} label="Shuffle question order" description="Each student gets a different, stable order." />
+            <Field label="Alternatives per question" hint="Group equivalent questions consecutively. Each student receives one from each group, with the same marks and question type.">
+            <select className={inputClass} disabled={locked || (!!detail && detail.status !== 'draft')} value={width} onChange={(e) => setCfg({ variantsPerSlot: Number(e.target.value) })}>
+              {[1,2,3,4,5].map(n => <option value={n} key={n}>{n === 1 ? 'Use all questions' : 'Choose 1 of every ' + n}</option>)}
+            </select>
+          </Field>
+          <Toggle disabled={locked} checked={meta.config.shuffleQuestions} onChange={(v) => setCfg({ shuffleQuestions: v })} label="Shuffle question order" description="Each student gets a different, stable order." />
             <Toggle disabled={locked} checked={meta.config.shuffleOptions} onChange={(v) => setCfg({ shuffleOptions: v })} label="Shuffle answer options" />
             <Toggle disabled={locked} checked={meta.config.negativeMarking} onChange={(v) => setCfg({ negativeMarking: v })} label="Negative marking" description="Deduct each question’s negative marks for wrong answers." />
             <Toggle disabled={locked} checked={meta.config.allowBackNavigation} onChange={(v) => setCfg({ allowBackNavigation: v })} label="Allow going back to earlier questions" />
@@ -190,7 +196,7 @@ export const TestEditor: React.FC<Props> = ({ classroomId, testId: initialId, on
             </Card>
           )}
           <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface p-3 ">
-            <span className="text-xs font-bold text-ink-2">{questions.length} questions · {totalMarks} marks {invalidCount ? <span className="text-warning-ink">· {invalidCount} need attention</span> : null} {dirtyQuestions && <span className="text-primary">· unsaved changes</span>}</span>
+            <span className="text-xs font-bold text-ink-2">{questions.length} authored · {Math.ceil(questions.length / width)} assigned · {totalMarks} marks {invalidCount ? <span className="text-warning-ink">· {invalidCount} need attention</span> : null} {dirtyQuestions && <span className="text-primary">· unsaved changes</span>}</span>
             <div className="flex gap-2">
               <Button variant="secondary" disabled={locked} loading={saving === 'questions'} onClick={() => void saveQuestions()} icon={<Save size={14} />}>Save questions</Button>
               <Button disabled={locked && false} onClick={() => (locked || !dirtyQuestions ? setStep('security') : void saveQuestions('security'))}>Continue</Button>
@@ -202,12 +208,14 @@ export const TestEditor: React.FC<Props> = ({ classroomId, testId: initialId, on
       {step === 'security' && (
         <Card className="space-y-4">
           <div className="grid gap-3 md:grid-cols-2">
-            <Toggle checked={sec.requireFullscreen} onChange={(v) => setSec({ requireFullscreen: v })} label="Full-screen exam" description="Starts in full screen and records exits." />
+            <Toggle disabled={locked} checked={!!sec.singleDevice} onChange={(v) => setSec({ singleDevice: v })} label="One active browser session" description="Requires the web portal. Approve transfers from Live monitor. Coding questions need both a sample and a hidden case." />
+              <Toggle checked={!!sec.watermark} onChange={(v) => setSec({ watermark: v })} label="Anonymous exam watermark" description="Display an attempt code without a name or email address." />
+              <Toggle checked={sec.requireFullscreen} onChange={(v) => setSec({ requireFullscreen: v })} label="Full-screen exam" description="Starts in full screen and records exits." />
             <Toggle checked={sec.tabSwitchDetection} onChange={(v) => setSec({ tabSwitchDetection: v })} label="Record tab and window switches" />
-            <Toggle checked={sec.blockClipboard} onChange={(v) => setSec({ blockClipboard: v })} label="Block copy, paste and drag-and-drop" description="A deterrent in answer fields and the code editor, not a guarantee." />
+            <Toggle checked={sec.blockClipboard} onChange={(v) => setSec({ blockClipboard: v })} label="Block copy, paste and drag-and-drop" description="Restricts clipboard events in the question area and editor. Allow exceptions for assistive input." />
             <Toggle checked={sec.requireCamera} onChange={(v) => setSec({ requireCamera: v })} label="Require camera" />
             <Toggle checked={sec.requireIdentityVerification} onChange={(v) => setSec({ requireIdentityVerification: v, requireCamera: v || sec.requireCamera })} label="Verify identity with Face ID before starting" description="Uses each student’s registered Face ID." />
-            {sec.requireIdentityVerification && <Toggle checked={sec.livenessCheck} onChange={(v) => setSec({ livenessCheck: v })} label="Liveness check before Face ID" description="Students turn their head to both sides and blink, so a photo can’t be used. Runs on the student’s device." />}
+            {sec.requireIdentityVerification && <Toggle checked={sec.livenessCheck} onChange={(v) => setSec({ livenessCheck: v })} label="Liveness check before Face ID" description="Students turn and blink on their device. Teachers can review inconclusive checks." />}
             <Toggle checked={sec.liveProctoring} onChange={(v) => setSec({ liveProctoring: v, requireCamera: v || sec.requireCamera })} label="Live AI proctoring" description="On-device face, head-pose and gaze checks plus periodic identity re-checks." />
           </div>
           {(sec.liveProctoring || sec.requireIdentityVerification) && (
@@ -240,14 +248,14 @@ export const TestEditor: React.FC<Props> = ({ classroomId, testId: initialId, on
         <Card className="space-y-5">
           <div className="grid gap-3 sm:grid-cols-4">
             <Stat label="Questions" value={String(detail.questions.length)} />
-            <Stat label="Total marks" value={String(detail.totalMarks)} />
+            <Stat label="Total marks" value={String(totalMarks)} />
             <Stat label="Duration" value={`${detail.durationMinutes} min`} />
             <Stat label="Proctoring" value={detail.security.liveProctoring ? 'Live AI' : detail.security.requireIdentityVerification ? 'Face ID' : 'Browser only'} />
           </div>
           <ul className="space-y-2 text-sm">
             <Check ok={detail.questions.length > 0} label="At least one question" />
             <Check ok={!dirtyQuestions} label="All question changes saved" />
-            <Check ok={!detail.questions.some((q) => q.type === 'coding' && !q.testCases.length)} label="Coding questions have test cases" />
+            <Check ok={!detail.questions.some((q) => q.type === 'coding' && (!q.testCases.some(c => c.isHidden) || !q.testCases.some(c => !c.isHidden)))} label="Each coding question has a sample and a hidden case" />
             <Check ok={!meta.scheduledStart || !meta.scheduledEnd || Date.parse(meta.scheduledEnd) > Date.parse(meta.scheduledStart)} label="Close time is after open time" />
             <Check ok={!meta.scheduledEnd || new Date(meta.scheduledEnd) > new Date()} label="Close time is in the future" />
           </ul>

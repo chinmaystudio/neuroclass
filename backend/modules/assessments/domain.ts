@@ -149,6 +149,7 @@ export function toEditableQuestion(row: QuestionRow, testCases: Array<{ id: stri
 /* Test configuration                                                  */
 /* ------------------------------------------------------------------ */
 export const testConfigSchema = z.object({
+  variantsPerSlot: z.number().int().min(1).max(5).default(1),
   attemptLimit: z.number().int().min(1).max(10).default(1),
   shuffleQuestions: z.boolean().default(false),
   shuffleOptions: z.boolean().default(false),
@@ -162,6 +163,8 @@ export const testConfigSchema = z.object({
 export type TestConfig = z.infer<typeof testConfigSchema>;
 
 export const securityConfigSchema = z.object({
+  singleDevice: z.boolean().default(false),
+  watermark: z.boolean().default(false),
   requireCamera: z.boolean().default(false),
   requireIdentityVerification: z.boolean().default(false),
   /** Head-turn + blink check in the browser before each Face ID capture. */
@@ -280,8 +283,28 @@ export function seededShuffle<T>(items: readonly T[], seed: string): T[] {
   return copy;
 }
 
+/** The teacher groups equally weighted alternatives next to one another. */
+export function validateVariants(items: QuestionRow[], width: number) {
+  if (width === 1) return;
+  if (items.length % width) throw new Error('Complete every group of alternatives.');
+  items.forEach((q,i) => {
+    const first = items[i - i % width];
+    if (q.type !== first.type || Number(q.marks) !== Number(first.marks) ||
+        Number(q.negative_marks) !== Number(first.negative_marks) ||
+        (q.type === 'coding' && JSON.stringify(q.coding?.languages) !== JSON.stringify(first.coding?.languages))) {
+      throw new Error('Use the same question type, marks, penalty and language choices within each group.');
+    }
+  });
+}
+
 export function buildAttemptOrder(questions: QuestionRow[], config: TestConfig, seed: string) {
-  const ordered = [...questions].sort((a, b) => a.position - b.position);
+  const all = [...questions].sort((a, b) => a.position - b.position);
+  const width = config.variantsPerSlot ?? 1;
+  validateVariants(all, width);
+  const ordered: QuestionRow[] = [];
+  for (let i = 0; i < all.length; i += width) {
+    ordered.push(width === 1 ? all[i] : seededShuffle(all.slice(i, i + width), seed + ':slot:' + i)[0]);
+  }
   const questionOrder = (config.shuffleQuestions ? seededShuffle(ordered, `${seed}:q`) : ordered).map((q) => q.id);
   const optionOrder: Record<string, string[]> = {};
   for (const q of ordered) {

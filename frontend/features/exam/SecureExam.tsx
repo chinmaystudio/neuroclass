@@ -32,11 +32,20 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
   const [consent, setConsent] = useState(false);
   const [identity, setIdentity] = useState<{ status: 'idle' | 'checking' | 'ok' | 'failed'; message?: string; canProceed?: boolean }>({ status: 'idle' });
   const [index, setIndex] = useState(0);
+  const [advancing, setAdvancing] = useState(false);
   const [answers, setAnswers] = useState<Record<string, { response: unknown; markedForReview: boolean }>>({});
   const [now, setNow] = useState(Date.now());
   const [offset, setOffset] = useState(0);
   const [online, setOnline] = useState(navigator.onLine);
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
+  const [transfer, setTransfer] = useState(false);
+  const [ticket, setTicket] = useState('');
+  const requestTransfer = async () => {
+    try {
+      const data = await api.post<{ code: string }>('tests/' + testId + '/transfer');
+      setTicket(data.code);
+    } catch (err) { setError((err as Error).message); }
+  };
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [reverify, setReverify] = useState(false);
   const [liveness, setLiveness] = useState<LivenessProgress | null>(null);
@@ -70,7 +79,29 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
 
   const finishedRef = useRef(false);
   const onTimeUp = useCallback(() => { if (!finishedRef.current) void submitRef.current('timeout'); }, []);
-  const queue = useAnswerQueue(attemptId, useMemo(() => Object.fromEntries(Object.entries(state?.answers ?? {}).map(([k, v]) => [k, v.revision])), [state?.attempt.id]), onTimeUp, phase !== 'done' && phase !== 'error'); // eslint-disable-line react-hooks/exhaustive-deps
+  const queue = useAnswerQueue(attemptId, useMemo(() => Object.fromEntries(Object.entries(state?.answers ?? {}).map(([k, v]) => [k, v.revision])), [state?.attempt.id]), onTimeUp, phase !== 'done' && phase !== 'error', state?.attempt.recoveryScope); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const receiptVerified = Boolean(result?.receipt?.attemptId === attemptId && queue.matchesReceipt(result?.receipt?.revisions));
+  // The optional desktop lab reads this UI state only on the exact exam route.
+  // Keep its restrictions until a matching server receipt actually arrives.
+  useEffect(() => {
+    if (!state || !attemptId || phase === 'loading' || phase === 'error') return;
+    const receipt = result?.receipt;
+    const confirmed = receiptVerified && phase === 'done' && receipt?.attemptId === attemptId && Boolean(receipt?.id && receipt?.submittedAt);
+    const status = result?.status ?? state.attempt.status;
+    const terminal = ['submitted', 'auto_submitted', 'evaluated', 'flagged'].includes(status);
+    const values = {
+      neuroclassExamGuard: 'v1', neuroclassExamTest: testId, neuroclassExamAttempt: attemptId,
+      neuroclassExamPhase: phase === 'awaiting_confirmation' ? 'unconfirmed'
+        : phase === 'done' && !confirmed ? (terminal ? 'terminal-review' : 'unconfirmed') : phase,
+      neuroclassExamStatus: status, neuroclassExamReceiptConfirmed: String(confirmed && terminal),
+      neuroclassExamBlockClipboard: String(Boolean(security?.blockClipboard)),
+    };
+    const data = document.documentElement.dataset;
+    Object.assign(data, values);
+    document.dispatchEvent(new Event('neuroclass:exam-state'));
+    return () => { for (const key of Object.keys(values)) delete data[key]; };
+  }, [state, testId, attemptId, phase, result, security?.blockClipboard, receiptVerified]);
 
   const applyState = useCallback((s: AttemptState) => {
     setState(s);
@@ -94,7 +125,10 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
   /* ---------------------------- Start / resume ---------------------------- */
   useEffect(() => {
     let cancelled = false;
-    api.post<AttemptState>(`tests/${testId}/attempts`).then((s) => { if (!cancelled) applyState(s); }).catch((err: Error) => { if (!cancelled) { setError(err.message); setPhase('error'); } });
+    api.post<AttemptState>(`tests/${testId}/attempts`).then((s) => { if (!cancelled) applyState(s); }).catch((err: Error) => { if (!cancelled) {
+      setTransfer(err instanceof ApiRequestError && Boolean((err.details as any)?.transfer));
+      setError(err.message); setPhase('error');
+    } });
     return () => { cancelled = true; };
   }, [applyState, testId]);
 
@@ -131,12 +165,16 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
         if (['auto_submitted', 'submitted', 'evaluated', 'flagged'].includes(res.status)) {
           finishedRef.current = true;
           if (!queue.hasPending()) queue.clear();
-          setResult({ resultsReleased: false, receipt: res.receipt });
+          setResult({ status: res.status, resultsReleased: false, receipt: res.receipt });
           setPhase('done');
           proctor.stopCamera();
           if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
         }
-      } catch { /* offline: the local timer keeps running from the server deadline */ }
+      } catch (err) {
+        if (err instanceof ApiRequestError && (err.details as any)?.transfer) {
+          proctor.stopCamera(); setError('The teacher transferred this attempt to another browser. Only confirmed answers were transferred.'); setPhase('error');
+        }
+      }
     };
     void beat();
     const t = window.setInterval(beat, 20_000);
@@ -286,7 +324,7 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
       if (!saved || queue.hasPending()) {
         if (timedOut()) {
           const fresh = await api.get<AttemptState>(`attempts/${attemptId}`);
-          if (terminal(fresh.attempt.status)) { finish({ resultsReleased: false, receipt: fresh.attempt.receipt }); return; }
+          if (terminal(fresh.attempt.status)) { finish({ status: fresh.attempt.status, resultsReleased: false, receipt: fresh.attempt.receipt }); return; }
         }
         throw new Error('Some answers have not been confirmed by the server. Keep this exam open and retry after they sync.');
       }
@@ -298,7 +336,7 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
       // Never infer success from a network error or a conflict response.
       try {
         const fresh = await api.get<AttemptState>(`attempts/${attemptId}`);
-        if (terminal(fresh.attempt.status)) { finish({ resultsReleased: false, receipt: fresh.attempt.receipt }); return; }
+        if (terminal(fresh.attempt.status)) { finish({ status: fresh.attempt.status, resultsReleased: false, receipt: fresh.attempt.receipt }); return; }
       } catch { /* retry on reconnect */ }
       if (!finishedRef.current) {
         setError(err instanceof Error ? err.message : 'Submission is not confirmed yet.');
@@ -317,13 +355,45 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
   /* ---------------------------- Rendering ---------------------------- */
   const questions = state?.questions ?? [];
   const current = questions[index];
-  const answered = questions.filter((q) => { const r: any = answers[q.id]?.response; return r && (r.optionIds?.length || (r.text ?? '').trim() || (r.value ?? '') !== '' || (r.source ?? '').trim()); }).length;
+  const forward = state?.forward;
+  const total = forward?.total ?? questions.length;
+  const moveNext = async () => {
+    if (!forward) { setIndex((i) => i + 1); return; }
+    if (!current || !attemptId || advancing || finishedRef.current || submittingRef.current) return;
+    setAdvancing(true);
+    setError(null);
+    try {
+      const saved = await queue.flush();
+      if (!saved || queue.hasPending()) {
+        setError('Wait for the current answer to save before moving on.');
+        return;
+      }
+      const next = await api.post<AttemptState>('attempts/' + attemptId + '/advance', { questionId: current.id });
+      if (!finishedRef.current && !submittingRef.current) {
+        setAnswers({});
+        applyState(next);
+      }
+    } catch {
+      // Re-open from the server cursor if an advance was accepted but its response was lost.
+      if (!finishedRef.current && !submittingRef.current) {
+        setError('Unable to confirm the next question. Reopen the exam to resume from the last saved position.');
+        setPhase('error');
+      }
+    } finally { setAdvancing(false); }
+  };
+  const answered = (forward?.previousAnswered ?? 0) + questions.filter((q) => { const r: any = answers[q.id]?.response; return r && (r.optionIds?.length || (r.text ?? '').trim() || (r.value ?? '') !== '' || (r.source ?? '').trim()); }).length;
   const flagged = questions.filter((q) => answers[q.id]?.markedForReview).length;
   const lowTime = remaining !== null && remaining < 5 * 60_000;
-  const fullscreenBlocked = phase === 'exam' && security?.requireFullscreen && !isFullscreen;
+  const fullscreenMissing = phase === 'exam' && security?.requireFullscreen && !isFullscreen;
+  const fullscreenBlocked = fullscreenMissing && security?.fullscreenExitPolicy === 'pause';
   const cameraBlocked = phase === 'exam' && needsCamera && security?.cameraDisconnectPolicy === 'pause' && ['disconnected', 'blocked'].includes(proctor.cameraStatus);
   const identityReady = !security?.requireIdentityVerification || identity.status === 'ok' || identity.canProceed;
   const cameraReady = !needsCamera || proctor.cameraStatus === 'active';
+  const clipboardGuard = (e: React.SyntheticEvent) => {
+    if (!security?.blockClipboard) return;
+    e.preventDefault(); e.stopPropagation();
+    proctor.record({ type: e.type === 'drop' ? 'drop_blocked' : 'clipboard_blocked' }, false);
+  };
   const blockClipboard = Boolean(security?.blockClipboard);
   const onViolation = useCallback((type: 'clipboard_blocked' | 'context_menu_blocked' | 'drop_blocked') => proctor.record({ type }, false), [proctor.record]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -347,7 +417,11 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
   if (phase === 'loading') return <Shell><div className="flex h-full items-center justify-center gap-3 text-sm text-ink-2"><Loader2 className="animate-spin" size={18} /> Preparing your exam…</div></Shell>;
 
   if (phase === 'error') return (
-    <Shell><div className="mx-auto max-w-lg space-y-4 p-8 text-center"><XCircle className="mx-auto text-danger-ink" size={36} /><h1 className="text-xl font-semibold">This exam can’t be opened</h1><p className="text-sm text-ink-2">{error}</p><Button variant="secondary" onClick={exit}>Back to classroom</Button></div></Shell>
+    <Shell><div className="mx-auto max-w-lg space-y-4 p-8 text-center"><XCircle className="mx-auto text-danger-ink" size={36} /><h1 className="text-xl font-semibold">This exam can’t be opened</h1><p className="text-sm text-ink-2">{error}</p>{transfer && <div className="space-y-3">
+        {ticket ? <p role="status">Show your teacher <b>{ticket}</b> within five minutes. Reload after approval. Only cloud saves transfer. The timer continues.</p> :
+        <Button onClick={() => void requestTransfer()}>Request transfer</Button>}
+        <Button variant="secondary" onClick={() => window.location.reload()}>Check again</Button>
+      </div>}<Button variant="secondary" onClick={exit}>Back to classroom</Button></div></Shell>
   );
 
   if (phase === 'instructions' && state) return (
@@ -364,10 +438,10 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
         <div className="space-y-3 rounded-card border border-primary-soft bg-primary-light p-5 text-sm leading-6 text-primary">
           <p className="font-bold">What is monitored during this exam</p>
           <ul className="list-disc space-y-1 pl-5 text-primary">
-            <li>The timer is controlled by the server and keeps running if you refresh or lose connection. Answers are saved automatically.</li>
+            <li>The timer is controlled by the server and keeps running if you refresh or lose connection. Only confirmed saves count. Unsent edits can remain on this browser until they sync or expire after 24 hours. Avoid shared browser profiles.</li>
             {security?.requireFullscreen && <li>The exam runs in full-screen mode. Leaving full screen is recorded.</li>}
             {security?.tabSwitchDetection && <li>Switching tabs or windows is recorded.</li>}
-            {security?.blockClipboard && <li>Copy, paste and drag-and-drop are disabled in answer fields.</li>}
+            {security?.blockClipboard && <li>Copy, cut, paste and dragging are restricted in questions, answer fields and the editor.</li>}
             {needsCamera && <li>Your camera is used {security?.liveProctoring ? 'to check that you are present and facing the screen, using a face model that runs on your device; only numeric signals such as face count and head angle are sent to the server' : 'during the exam'}. Video is not recorded or uploaded.</li>}
             {security?.requireIdentityVerification && <li>A single photo is compared with your registered Face ID on our server{security.liveProctoring ? ', and re-checked periodically' : ''}. Face embeddings never leave the server.</li>}
           </ul>
@@ -435,10 +509,11 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
       <div className="mx-auto max-w-lg space-y-5 p-8 text-center">
         {phase === 'submitting' ? <Loader2 className="mx-auto animate-spin text-primary" size={36} /> : <CheckCircle2 className="mx-auto text-success-ink" size={40} />}
         <h1 className="text-2xl font-semibold">{phase === 'submitting' ? 'Submitting your answers…' : 'Exam submitted'}</h1>
-        {phase === 'done' && result?.receipt && <p className="break-all text-sm text-ink-2">Receipt <code>{result.receipt.id}</code><br />{new Date(result.receipt.submittedAt).toLocaleString()} · {Object.keys(result.receipt.revisions).length} saved responses</p>}
+        {phase === 'done' && result?.receipt && <p className="break-all text-sm text-ink-2">Receipt <code>{result.receipt.id}</code><br />{new Date(result.receipt.submittedAt).toLocaleString()} · {Object.keys(result.receipt.revisions ?? {}).length} saved responses</p>}
         {phase === 'done' && (result?.resultsReleased
           ? <p className="text-lg font-bold">Score: {result.score} / {result.maxScore} <span className="text-ink-2">({result.percentage}%)</span></p>
           : <p className="text-sm text-ink-2">{result?.note ?? 'The server confirmed submission. Your teacher will release the results.'}</p>)}
+        {phase === 'done' && queue.pendingCount === 0 && !receiptVerified && <p role="alert" className="text-sm text-warning-ink">Submission is recorded. The saved revisions could not be verified on this device. Keep the receipt and contact your teacher before leaving.</p>}
         {phase === 'done' && queue.pendingCount > 0 && <p role="alert" className="rounded-card bg-warning-bg p-3 text-sm text-warning-ink">The server confirmed submission, but {queue.pendingCount} local answer edit(s) did not receive confirmation. Keep this window open and contact your teacher for help.</p>}
         {phase === 'done' && <Button variant="student" onClick={exit}>Back to classroom</Button>}
       </div>
@@ -449,11 +524,18 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
 
   return (
     <Shell>
+      {state.attempt.watermark && <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden">
+        {[0,1,2].map(k => <span key={k} className="absolute -rotate-12 font-mono text-lg font-semibold text-ink opacity-[0.12]"
+          style={{ top: (18 + 28*k) + '%', left: (6 + ((Math.floor(now/30000)*17 + 23*k) % 61)) + '%' }}>{state.attempt.watermark}</span>)}
+      </div>}
+      {fullscreenMissing && !fullscreenBlocked && <div role="alert" className="flex items-center justify-center gap-4 bg-warning-bg p-2 text-sm">
+        Full screen was exited. The timer continues.
+        <Button onClick={() => void enterFullscreen()}>Return to full screen</Button></div>}
       {/* Header */}
       <header className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
         <div className="min-w-[8rem] flex-1">
           <p className="line-clamp-2 text-sm font-semibold sm:truncate">{state.test.title}</p>
-          <p className="text-meta text-ink-2">{answered}/{questions.length} answered{flagged ? ` · ${flagged} flagged` : ''}</p>
+          <p className="text-meta text-ink-2">{answered}/{total} answered{flagged ? ` · ${flagged} flagged` : ''}</p>
         </div>
         <span className={cn('order-last flex w-full items-center gap-1.5 text-meta font-bold sm:order-none sm:w-auto', queue.state === 'saved' ? 'text-success-ink' : queue.state === 'offline' ? 'text-warning-ink' : 'text-ink-2')} aria-live="polite">
           {online ? <Wifi size={13} /> : <WifiOff size={13} />}
@@ -461,7 +543,7 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
         </span>
         {proctor.warningCount > 0 && <span className="flex items-center gap-1 rounded-full bg-warning-bg px-2.5 py-1 text-meta font-bold text-warning-ink"><AlertTriangle size={12} /> {proctor.warningCount} warning{proctor.warningCount === 1 ? '' : 's'}</span>}
         <span role="timer" aria-label="Time remaining" className={cn('rounded-button px-3 py-1.5 font-mono text-lg font-semibold tabular-nums', lowTime ? 'bg-danger-bg text-danger-ink' : 'bg-surface-2')}>{remaining === null ? '--:--' : fmt(remaining)}</span>
-        <Button variant="student" size="sm" onClick={() => setConfirmSubmit(true)} icon={<Send size={13} />}>Submit</Button>
+        <Button variant="student" size="sm" disabled={advancing} onClick={() => setConfirmSubmit(true)} icon={<Send size={13} />}>Submit</Button>
       </header>
 
       {proctor.activeWarning && (
@@ -477,7 +559,7 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
         <aside className="flex items-start gap-3 border-b border-line p-3 sm:p-4 lg:block lg:space-y-4 lg:border-b-0 lg:border-r">
           {needsCamera && <div className="shrink-0 [&>div]:w-28 sm:[&>div]:w-40 lg:[&>div]:w-48">{cameraPreview()}</div>}
           <nav aria-label="Questions" className="grid flex-1 grid-cols-6 gap-1.5 sm:grid-cols-8 lg:grid-cols-5">
-            {questions.map((q, i) => {
+            {forward ? <p className="col-span-full text-sm">Question {forward.position + 1} of {total}. You cannot return after moving on.</p> : questions.map((q, i) => {
               const r: any = answers[q.id]?.response;
               const has = r && (r.optionIds?.length || (r.text ?? '').trim() || (r.value ?? '') !== '' || (r.source ?? '').trim());
               const disabled = !state.test.allowBackNavigation && i < index;
@@ -491,14 +573,15 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
           </nav>
         </aside>
 
-        <main className="min-h-0 overflow-y-auto p-4 sm:p-8">
+        <main className="min-h-0 overflow-y-auto p-4 sm:p-8" onCopyCapture={clipboardGuard} onCutCapture={clipboardGuard}
+            onPasteCapture={clipboardGuard} onDropCapture={clipboardGuard} onDragStartCapture={clipboardGuard}>
           <div className={cn('mx-auto', current.type === 'coding' ? 'max-w-none' : 'max-w-3xl')}>
-            <QuestionView key={current.id} question={current} index={index} response={answers[current.id]?.response} onChange={(r, d) => updateAnswer(current.id, r, d)} attemptId={state.attempt.id} blockClipboard={blockClipboard} onViolation={onViolation} saveState={queue.state} />
+            <div inert={advancing || undefined}><QuestionView key={current.id} question={current} index={forward?.position ?? index} response={answers[current.id]?.response} onChange={(r, d) => updateAnswer(current.id, r, d)} attemptId={state.attempt.id} blockClipboard={blockClipboard} onViolation={onViolation} saveState={queue.state} /></div>
             <div className="mt-8 flex flex-wrap items-center gap-3 border-t border-line pt-5">
               <Button variant="secondary" disabled={index === 0 || !state.test.allowBackNavigation} onClick={() => setIndex((i) => Math.max(0, i - 1))} icon={<ChevronLeft size={14} />}>Previous</Button>
-              <Button variant="ghost" onClick={() => toggleReview(current.id)} icon={<Flag size={14} className={answers[current.id]?.markedForReview ? 'fill-warning text-warning-ink' : ''} />}>{answers[current.id]?.markedForReview ? 'Flagged' : 'Flag for review'}</Button>
+              {!forward && <Button variant="ghost" onClick={() => toggleReview(current.id)} icon={<Flag size={14} className={answers[current.id]?.markedForReview ? 'fill-warning text-warning-ink' : ''} />}>{answers[current.id]?.markedForReview ? 'Flagged' : 'Flag for review'}</Button>}
               <div className="flex-1" />
-              {index < questions.length - 1 ? <Button variant="student" onClick={() => setIndex((i) => i + 1)} icon={<ChevronRight size={14} />}>Next</Button> : <Button variant="student" onClick={() => setConfirmSubmit(true)} icon={<Send size={14} />}>Review & submit</Button>}
+              {(forward?.position ?? index) < total - 1 ? <Button variant="student" disabled={advancing} onClick={() => void moveNext()} icon={<ChevronRight size={14} />}>Next</Button> : <Button variant="student" onClick={() => setConfirmSubmit(true)} icon={<Send size={14} />}>Review & submit</Button>}
             </div>
           </div>
         </main>
@@ -528,7 +611,7 @@ export const SecureExam: React.FC<Props> = ({ testId, onExit }) => {
         <Overlay>
           <Send className="mx-auto text-primary" size={28} />
           <h2 className="text-xl font-semibold">Submit your exam?</h2>
-          <p className="text-sm text-ink-2">You answered {answered} of {questions.length} questions{flagged ? ` and flagged ${flagged}` : ''}. You can’t change answers after submitting.</p>
+          <p className="text-sm text-ink-2">You answered {answered} of {total} questions{flagged ? ` and flagged ${flagged}` : ''}. You can’t change answers after submitting.</p>
           {queue.pendingCount > 0 && <p className="text-xs text-warning-ink">{queue.pendingCount} answer(s) are still being saved. Wait for the server to confirm these before submitting.</p>}
           <div className="flex justify-center gap-3"><Button variant="secondary" onClick={() => setConfirmSubmit(false)}>Keep working</Button><Button variant="student" onClick={() => void submit('student')} icon={<Send size={14} />}>Submit now</Button></div>
         </Overlay>

@@ -1,6 +1,6 @@
 import { db, dbFail } from '../core/http';
 import { gradeObjective, OBJECTIVE_TYPES, readConfig } from './domain';
-import { loadQuestions, loadTest } from './repo';
+import { assignedQuestions, loadTest } from './repo';
 import { recomputeAttempt } from './teacher';
 import { evaluateAttemptCoding } from '../coding/service';
 
@@ -9,7 +9,7 @@ type Job = { id: string; test_id: string; grading_token: string; grading_tries: 
 async function grade(job: Job) {
   const test = await loadTest(job.test_id);
   const config = readConfig(test.config);
-  const questions = await loadQuestions(test.id);
+  const questions = await assignedQuestions(test, job.id);
   if (!questions.length) throw new Error('Missing paper');
   const { data: answers, error: readError } = await db().from('attempt_answers').select('id,question_id,response,manual_score').eq('attempt_id', job.id);
   if (readError) dbFail('load submitted answers', readError);
@@ -78,5 +78,9 @@ export async function runExamWorker(budgetMs = 45_000) {
       counts[result]++;
     }
   }));
+  if (Date.now() < end) {
+    const { error: cleanupError } = await db().rpc('nc_prune_exam_events');
+    if (cleanupError) dbFail('expire reviewed exam records', cleanupError);
+  }
   return counts;
 }

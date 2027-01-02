@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { EnrolledClasses } from './EnrolledClasses';
 import { JoinClassWizard } from './JoinClassWizard';
 import { StudentTestsPanel } from '../../features/tests/StudentTestsPanel';
@@ -15,14 +15,12 @@ import { useAuth } from '../../context/AuthContext';
 import { fetchActiveAttendance, type AttendanceSession } from './attendancePolling';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { BarChart3, BookOpen, Clock, FileText, LayoutDashboard, Lightbulb, MessageCircle, Settings } from '../ui/icons-compat';
-import { Button, buttonClasses, Modal, PageHeader, Spinner, type NavSectionDef } from '../ui';
+import { Button, buttonClasses, Modal, PageHeader, type NavSectionDef } from '../ui';
 import { RoleShell, PageBody } from '../../features/shell/RoleShell';
 
 type Section = 'dashboard' | 'classes' | 'tests' | 'performance' | 'history' | 'project-advisor' | 'learning-bot' | 'settings' | 'integrations';
 const SECTIONS: Section[] = ['dashboard', 'classes', 'tests', 'performance', 'history', 'project-advisor', 'learning-bot', 'settings', 'integrations'];
 
-// The secure exam is code-split: it pulls in the camera/vision and IDE bundles.
-const SecureExam = lazy(() => import('../../features/exam/SecureExam'));
 
 export const StudentDashboard: React.FC = () => {
   const location = useLocation();
@@ -31,13 +29,13 @@ export const StudentDashboard: React.FC = () => {
   const activeSection: Section = SECTIONS.includes(rawSection) ? rawSection : 'dashboard';
   const setActiveSection = (next: string) => navigate(`/student/${next === 'dashboard' ? '' : next}${location.search}`);
   const [isJoinWizardOpen, setJoinWizardOpen] = useState(false);
-  const [activeTestId, setActiveTestId] = useState<string | null>(null);
+  const openExam = (testId: string) => navigate('/student/exam/' + testId, { state: { openExam: testId } });
   const [attendanceAlert, setAttendanceAlert] = useState<{ sessionId: string; classroomId: string; classroomName: string; sessionCode?: string; radiusMeters?: number } | null>(null);
   const [isAttendancePortalOpen, setIsAttendancePortalOpen] = useState(false);
   const [attendancePortal, setAttendancePortal] = useState<{ sessionId: string; classroomId: string; classroomName: string; sessionCode?: string; radiusMeters?: number } | null>(null);
   const { user } = useAuth();
   const [secureExamActive, setSecureExamActive] = useState(() => document.documentElement.dataset.neuroclassExamActive === 'true');
-  const attendancePaused = Boolean(activeTestId) || secureExamActive;
+  const attendancePaused = secureExamActive;
   const [attendanceHandoffError, setAttendanceHandoffError] = useState<string | null>(null);
   const [handoffRetry, setHandoffRetry] = useState(0);
   const [enrollmentRevision, setEnrollmentRevision] = useState(0);
@@ -214,11 +212,11 @@ export const StudentDashboard: React.FC = () => {
           <StudentOverview
             onNavigate={(section) => setActiveSection(section)}
             onJoinClick={() => setJoinWizardOpen(true)}
-            onStartTest={(testId) => setActiveTestId(testId)}
+            onStartTest={openExam}
           />
         );
       case 'classes':
-        return <EnrolledClasses onJoinClick={() => setJoinWizardOpen(true)} onStartTest={(testId) => setActiveTestId(testId)} />;
+        return <EnrolledClasses onJoinClick={() => setJoinWizardOpen(true)} onStartTest={openExam} />;
       case 'tests':
         return (
           <PageBody>
@@ -243,7 +241,7 @@ export const StudentDashboard: React.FC = () => {
           <StudentOverview
             onNavigate={(section) => setActiveSection(section)}
             onJoinClick={() => setJoinWizardOpen(true)}
-            onStartTest={(testId) => setActiveTestId(testId)}
+            onStartTest={openExam}
           />
         );
     }
@@ -319,17 +317,6 @@ export const StudentDashboard: React.FC = () => {
         onSuccess={() => { setEnrollmentRevision(value => value + 1); setActiveSection('classes'); }}
       />
 
-      {activeTestId && (
-        <Suspense fallback={<div className="fixed inset-0 z-[200] flex items-center justify-center bg-canvas"><Spinner label="Opening the test." /></div>}>
-          <SecureExam
-            testId={activeTestId}
-            onExit={() => {
-              setActiveTestId(null);
-              setActiveSection('tests');
-            }}
-          />
-        </Suspense>
-      )}
     </RoleShell>
   );
 };

@@ -21,8 +21,22 @@ async function token() {
   return value;
 }
 
+let writer: string | undefined;
+function getWriter() {
+  if (writer) return writer;
+  const key = 'neuroclass:exam-browser';
+  try {
+    writer = sessionStorage.getItem(key) || crypto.randomUUID();
+    sessionStorage.setItem(key, writer);
+  } catch { writer ??= crypto.randomUUID(); }
+  return writer;
+}
+
 async function request<T>(method: string, path: string, body?: unknown, init: { signal?: AbortSignal; form?: FormData; keepalive?: boolean; absolute?: boolean; cache?: RequestCache } = {}): Promise<T> {
   const headers: Record<string, string> = { Authorization: `Bearer ${await token()}` };
+  if (!init.absolute && (path.startsWith('attempts/') || path.startsWith('tests/') || path === 'code/run')) {
+    headers['X-NC-Exam-Session'] = getWriter();
+  }
   let payload: BodyInit | undefined;
   if (init.form) payload = init.form;
   else if (body !== undefined) {

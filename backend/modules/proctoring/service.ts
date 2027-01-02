@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { conflict, db, dbFail, durableRateLimit, rateLimit, readForm, unavailable, type AuthedUser, ApiError } from '../core/http';
-import { integrityScore, isExpired, readConfig, readSecurity, riskLevelFrom, type Severity } from '../assessments/domain';
+import { isExpired, readConfig, readSecurity, type Severity } from '../assessments/domain';
 import { finalizeAttempt, getAttemptState, loadOwnAttempt, type AttemptRow } from '../assessments/student';
 import type { TestRow } from '../assessments/repo';
 import { checkFace, isFaceServiceConfigured } from './faceService';
@@ -35,6 +35,7 @@ type BrowserEventType = keyof typeof BROWSER_EVENTS;
 
 const bboxSchema = z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), width: z.number().min(0).max(1), height: z.number().min(0).max(1), label: z.string().max(60).optional() });
 const eventSchema = z.object({
+  eventKey: z.string().uuid().optional(),
   type: z.enum(Object.keys(BROWSER_EVENTS) as [BrowserEventType, ...BrowserEventType[]]),
   occurredAt: z.string().datetime({ offset: true }).optional(),
   confidence: z.number().min(0).max(1).optional(),
@@ -57,23 +58,12 @@ async function insertEvents(attempt: AttemptRow, test: TestRow, rows: Array<Reco
 }
 
 /** Recomputes the integrity indicator and escalates to the teacher after repeated warnings. */
-async function refreshIntegrity(attempt: AttemptRow, test: TestRow, warningsAdded: number) {
-  const { data: all } = await db().from('proctoring_events').select('severity,confidence,review_status').eq('attempt_id', attempt.id).limit(5000);
-  const score = integrityScore((all ?? []) as any);
-  const security = readSecurity(test.security);
-  const warningCount = (attempt.warning_count ?? 0) + warningsAdded;
-  const state = { ...(attempt.proctoring_state ?? {}) };
-  let escalatedNow = false;
-  if (!state.escalated && warningCount >= security.warningEscalationThreshold) {
-    state.escalated = true;
-    state.escalatedAt = new Date().toISOString();
-    escalatedNow = true;
-  }
-  await db().from('attempts').update({ integrity_score: score, risk_level: riskLevelFrom(score), warning_count: warningCount, proctoring_state: state }).eq('id', attempt.id);
-  if (escalatedNow) {
-    await insertEvents(attempt, test, [{ event_type: 'teacher_alert', category: 'service', severity: 'info', source: 'server', confidence: 1, details: { reason: `Reached ${warningCount} warnings`, threshold: security.warningEscalationThreshold } }]);
-  }
-  return { integrityScore: score, warningCount, escalated: Boolean(state.escalated) };
+async function refreshIntegrity(attempt: AttemptRow, _test: TestRow, warningsAdded: number, rows: unknown[] = []) {
+  const { data, error } = await db().rpc('nc_record_signals', {
+    p_attempt: attempt.id, p_extra: warningsAdded, p_events: rows,
+  });
+  if (error) dbFail('record exam signals',error);
+  return data as { integrityScore: number; warningCount: number; escalated: boolean; recorded: number };
 }
 
 export async function recordEvents(attemptId: string, user: AuthedUser, raw: unknown) {
@@ -81,19 +71,17 @@ export async function recordEvents(attemptId: string, user: AuthedUser, raw: unk
   const { attempt, test } = await activeAttempt(attemptId, user, true);
   const { events } = z.object({ events: z.array(eventSchema).min(1).max(25) }).parse(raw);
   const now = Date.now();
-  let warnings = 0;
   const rows = events.map((e) => {
     const spec = BROWSER_EVENTS[e.type];
-    if (spec.warn) warnings += 1;
+
     // Client timestamps are accepted only within a sane window.
     const at = e.occurredAt && Math.abs(new Date(e.occurredAt).getTime() - now) < 10 * 60_000 ? e.occurredAt : new Date(now).toISOString();
-    return { event_type: e.type, category: spec.category, severity: spec.severity, source: 'browser', confidence: e.confidence ?? (spec.category === 'vision' ? 0.6 : 1), details: { ...(e.details ?? {}), durationSeconds: e.durationSeconds ?? null }, bbox: e.boxes?.length ? e.boxes : null, occurred_at: at };
+    return { key: e.eventKey ?? crypto.randomUUID(), warn: spec.warn, event_type: e.type, category: spec.category, severity: spec.severity, source: 'browser', confidence: e.confidence ?? (spec.category === 'vision' ? 0.6 : 1), details: { ...(e.details ?? {}), durationSeconds: e.durationSeconds ?? null }, bbox: e.boxes?.length ? e.boxes : null, occurred_at: at };
   });
-  await insertEvents(attempt, test, rows);
-  const integrity = await refreshIntegrity(attempt, test, attempt.status === 'in_progress' ? warnings : 0);
+  const integrity = await refreshIntegrity(attempt, test, 0, rows);
   const security = readSecurity(test.security);
   const pauseRequired = events.some((e) => (e.type === 'camera_disconnected' && security.cameraDisconnectPolicy === 'pause') || (e.type === 'fullscreen_exit' && security.fullscreenExitPolicy === 'pause'));
-  return { recorded: rows.length, ...integrity, pauseRequired };
+  return { ...integrity, pauseRequired };
 }
 
 const heartbeatSchema = z.object({

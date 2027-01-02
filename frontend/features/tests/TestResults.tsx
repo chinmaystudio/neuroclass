@@ -11,6 +11,16 @@ export const TestResults: React.FC<{ testId: string; onBack: () => void; initial
   const results = useAsync(() => api.get<any>(`tests/${testId}/results`), [testId]);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [report, setReport] = useState<any>(null);
+  const [comparing, setComparing] = useState(false);
+  const compare = async (q: any) => {
+    setComparing(true); setError(null); setReport(null);
+    try {
+      const result = await api.get<any>('tests/'+testId+'/similarity/'+q.questionId, undefined, 'no-store');
+      setReport({ ...result, testId, prompt:q.prompt });
+    } catch (err) { setError((err as Error).message); }
+    finally { setComparing(false); }
+  };
   const data = results.data;
   // Older servers counted provisional zeroes in averages. Suppress those
   // statistics until the server returns fully evaluated-attempt aggregates.
@@ -74,6 +84,22 @@ export const TestResults: React.FC<{ testId: string; onBack: () => void; initial
               </table>
             </Card>
           )}
+          {data.metrics.submitted > 1 && data.perQuestion.some((q:any)=>q.type==='coding') && <Card className="space-y-3">
+            <h4 className="font-semibold">Code similarity review</h4>
+            <p className="text-xs text-ink-2">Compares token sequences in submitted answers to the same task. Excludes starter sequences and very short answers. Common solutions can look alike. Ask students to explain their code before making any decision. Marks do not change.</p>
+            {data.perQuestion.filter((q:any)=>q.type==='coding').map((q:any)=>
+              <Button key={q.questionId} size="sm" variant="secondary" disabled={comparing} onClick={()=>void compare(q)}>Compare Q{q.position+1}</Button>)}
+            {report?.testId===testId && <div className="space-y-2 text-sm">
+              <p>{report.prompt} · {report.compared} eligible submissions · {report.pairs.length} matches for review</p>
+              <p className="text-xs text-ink-2">Up to 150 recent attempts and 30 pairs. Each comparison uses at most 32,000 characters and 1,200 distinct sequences. {report.limited && 'Results are truncated.'}</p>
+              {report.pairs.map((p:any)=><div key={p.left+p.right} className="space-y-2 border-t border-line py-2">
+                <p>{p.score}% sequence overlap · {p.language} · matching lines {p.matches.map(([a,b]:number[])=>a+' / '+b).join(', ')}</p>
+                {[p.left,p.right].map((id:string,k:number)=><Button key={id} size="sm" variant="secondary" onClick={()=>setReviewing(id)}>
+                  {data.attempts.find((a:any)=>a.id===id)?.student?.name ?? 'Review'} · revision {p.revisions[k]} · {formatDateTime(p.savedAt[k])}
+                </Button>)}
+              </div>)}
+            </div>}
+          </Card>}
           {data.perQuestion.length > 0 && data.metrics.submitted > 0 && (
             <Card className="space-y-3">
               <p className="text-meta font-bold text-ink-2">Question performance</p>
@@ -118,6 +144,14 @@ const LiveMonitor: React.FC<{ testId: string; onReview: (attemptId: string) => v
     };
   }, [testId]);
   const refresh = () => { void poller.current?.refresh(); };
+  const [moveError, setMoveError] = useState('');
+  const move = async (a: any, approve: boolean) => {
+    try {
+      setMoveError('');
+      await api.post('attempts/' + a.id + '/transfer', { code: a.transfer, approve });
+      refresh();
+    } catch (err) { setMoveError((err as Error).message); }
+  };
   const attempts = monitor.data?.attempts;
   const active = attempts?.filter((a: any) => ['calibrating', 'in_progress'].includes(a.status));
   const stale = Boolean(monitor.error || (monitor.lastUpdated !== null && Date.now() - monitor.lastUpdated > 20_000));
@@ -135,6 +169,7 @@ const LiveMonitor: React.FC<{ testId: string; onReview: (attemptId: string) => v
         </div>
         <Button variant="secondary" size="sm" onClick={refresh} disabled={monitor.loading}>Refresh now</Button>
       </div>
+      <ErrorNote message={moveError} />
       <ErrorNote message={monitor.error ? `${monitor.error} ${attempts ? 'Showing the last confirmed snapshot.' : 'The number of active students is unknown.'}` : null} onRetry={refresh} />
       {!attempts ? (monitor.loading ? <Spinner label="Connecting to live exam." /> : <EmptyState icon={<WifiOff size={32} />} title="Live monitor unavailable" body="Refresh to reconnect. Student activity cannot be determined from this response." />) : attempts.length === 0 ? <EmptyState icon={<Radio size={32} />} title={stale ? 'Last confirmed snapshot had no attempts' : 'Nobody has started yet'} /> : (
         <div className="grid gap-3 md:grid-cols-2">
@@ -151,6 +186,14 @@ const LiveMonitor: React.FC<{ testId: string; onReview: (attemptId: string) => v
                 <span>Integrity: <b>{a.integrityScore ?? 100}</b></span>
                 {a.remainingSeconds !== null && <span className="col-span-2">Time left: <b>{Math.floor(a.remainingSeconds / 60)}m {a.remainingSeconds % 60}s</b></span>}
               </div>
+              <p className="text-xs text-ink-2">{a.watermark && 'Paper ' + a.watermark + ' · '}
+                {a.progress && a.progress.saved + '/' + a.questionCount + ' saved · '}
+                Last save {a.progress?.lastSave ? new Date(a.progress.lastSave).toLocaleTimeString() : 'unconfirmed'} ·
+                Heartbeat {a.lastHeartbeat ? new Date(a.lastHeartbeat).toLocaleTimeString() : 'unknown'}</p>
+              {a.transfer && <div className="space-y-2 text-sm"><p>Verify code <b>{a.transfer.slice(0,8).toUpperCase()}</b> with the student before moving this exam. Unsaved work stays on the old device.</p>
+                <Button size="sm" disabled={stale} onClick={() => void move(a,true)}>Approve transfer</Button>
+                <Button size="sm" variant="secondary" disabled={stale} onClick={() => void move(a,false)}>Decline</Button>
+              </div>}
               {a.lastEvent && <p className="text-meta text-ink-2">Last signal: {a.lastEvent.event_type.replace(/_/g, ' ')} · {new Date(a.lastEvent.occurred_at).toLocaleTimeString()}</p>}
               {a.escalated && <p className="flex items-center gap-1 text-xs font-bold text-danger-ink"><ShieldAlert size={13} /> Repeated warnings — review recommended</p>}
               <Button size="sm" variant="secondary" onClick={() => onReview(a.id)}>Open timeline</Button>

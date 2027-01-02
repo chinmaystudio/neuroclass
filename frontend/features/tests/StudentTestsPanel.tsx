@@ -1,11 +1,11 @@
-import React, { lazy, Suspense, useState } from 'react';
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { CalendarClock, CheckCircle2, Clock3, Code2, FileText, Lock, PlayCircle, ShieldCheck } from '../../components/ui/icons-compat';
 import { api, formatDateTime } from '../lms/api';
 import type { StudentTest } from '../lms/types';
 import { Badge, Button, Card, EmptyState, ErrorNote, inputClass, Modal, Spinner, useAsync } from '../lms/ui';
 import { cn } from '../../lib/utils';
 
-const SecureExam = lazy(() => import('../exam/SecureExam'));
 
 const STATUS: Record<StudentTest['myStatus'], { label: string; tone: 'slate' | 'blue' | 'green' | 'amber' | 'purple' | 'red' }> = {
   not_started: { label: 'Not started', tone: 'slate' },
@@ -27,7 +27,8 @@ export const StudentTestsPanel: React.FC<{ classroomId?: string; onCountChange?:
     onCountChange?.(r.tests.length);
     return r.tests;
   }, [classroomId]);
-  const [taking, setTaking] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const openExam = (id: string) => navigate('/student/exam/' + id, { state: { openExam: id } });
   const [resultFor, setResultFor] = useState<string | null>(null);
 
   if (list.loading && !list.data) return <Spinner label="Loading tests…" />;
@@ -63,8 +64,8 @@ export const StudentTestsPanel: React.FC<{ classroomId?: string; onCountChange?:
                 </div>
                 {t.result && <p className="text-sm font-bold">Score: {t.result.score} / {t.result.maxScore} <span className="font-normal text-ink-2">({t.result.percentage}%)</span></p>}
                 <div className="mt-auto flex flex-wrap gap-2">
-                  {t.openAttemptId ? <Button variant="student" className="flex-1" onClick={() => setTaking(t.id)} icon={<PlayCircle size={14} />}>Resume</Button>
-                    : t.canStart ? <Button variant="student" className="flex-1" onClick={() => setTaking(t.id)} icon={<PlayCircle size={14} />}>{t.attemptsUsed ? 'Start new attempt' : 'Start test'}</Button>
+                  {t.openAttemptId ? <Button variant="student" className="flex-1" onClick={() => openExam(t.id)} icon={<PlayCircle size={14} />}>Resume</Button>
+                    : t.canStart ? <Button variant="student" className="flex-1" onClick={() => openExam(t.id)} icon={<PlayCircle size={14} />}>{t.attemptsUsed ? 'Start new attempt' : 'Start test'}</Button>
                     : t.availability === 'scheduled' ? <Button variant="secondary" className="flex-1" disabled icon={<Lock size={14} />}>Opens {formatDateTime(t.scheduledStart)}</Button> : null}
                   {t.lastAttemptId && <Button variant="secondary" onClick={() => setResultFor(t.lastAttemptId!)}>{t.result ? 'View result' : 'Status'}</Button>}
                 </div>
@@ -73,11 +74,6 @@ export const StudentTestsPanel: React.FC<{ classroomId?: string; onCountChange?:
           </div>
         </section>
       ))}
-      {taking && (
-        <Suspense fallback={<div className="fixed inset-0 z-[200] flex items-center justify-center bg-black text-sm text-white">Loading exam…</div>}>
-          <SecureExam testId={taking} onExit={() => { setTaking(null); list.reload(); }} />
-        </Suspense>
-      )}
       {resultFor && <ResultModal attemptId={resultFor} onClose={() => setResultFor(null)} />}
     </div>
   );

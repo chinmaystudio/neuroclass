@@ -32,9 +32,12 @@ async function resolveRunContext(user: AuthedUser, input: z.infer<typeof runSche
       if (input.contextId !== test.id) throw notFound('Coding question not found.');
       await requireTeacher(test.classroom_id, user);
     } else {
-      const { data: attempt } = await db().from('attempts').select('id,student_id,test_id,status,expires_at,question_order').eq('id', input.contextId).maybeSingle();
+      const { data: attempt } = await db().from('attempts').select('id,student_id,test_id,status,expires_at,question_order,writer_id,forward_index').eq('id', input.contextId).maybeSingle();
       // The attempt must be the caller's own, still running, and contain this question.
       if (!attempt || attempt.student_id !== user.id || attempt.test_id !== test.id || !(attempt.question_order ?? []).includes(question.id)) throw notFound('Coding question not found.');
+      if (attempt.writer_id && attempt.writer_id !== user.examWriter) throw conflict('This exam is active in another browser.');
+      if (attempt.forward_index != null && attempt.question_order[attempt.forward_index] !== question.id)
+        throw conflict('Only the current question can run code.');
       if (attempt.status !== 'in_progress' || isExpired(attempt.expires_at, new Date(), readConfig(test.config).submissionGraceSeconds)) throw conflict('This attempt is no longer running.');
       await requireStudent(test.classroom_id, user);
     }

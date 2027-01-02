@@ -11,7 +11,7 @@ import { analyzeFrame, loadFaceLandmarker, type NormalizedBox, type VisionSample
  */
 export type ProctorWarning = { id: number; type: string; message: string; severity: 'low' | 'medium' | 'high'; boxes: NormalizedBox[]; at: number };
 export type CameraStatus = 'off' | 'starting' | 'active' | 'blocked' | 'disconnected';
-export type BrowserEvent = { type: string; occurredAt?: string; confidence?: number; durationSeconds?: number; details?: Record<string, string | number | boolean | null>; boxes?: NormalizedBox[] };
+export type BrowserEvent = { eventKey?: string; type: string; occurredAt?: string; confidence?: number; durationSeconds?: number; details?: Record<string, string | number | boolean | null>; boxes?: NormalizedBox[] };
 
 const MESSAGES: Record<string, string> = {
   face_absent: 'We cannot see your face. Please stay in front of the camera.',
@@ -55,7 +55,7 @@ export function useExamProctoring({ attemptId, security, enabled, phase, onRever
   const vision = enabled && security.liveProctoring;
 
   const record = useCallback((event: BrowserEvent, warn = true) => {
-    queue.current.push({ occurredAt: new Date().toISOString(), ...event });
+    queue.current.push({ eventKey: crypto.randomUUID(), occurredAt: new Date().toISOString(), ...event });
     if (warn && MESSAGES[event.type]) {
       const severity = ['multiple_faces', 'camera_disconnected', 'identity_mismatch'].includes(event.type) ? 'high' : ['tab_hidden', 'fullscreen_exit', 'face_absent', 'camera_obstructed', 'suspicious_object'].includes(event.type) ? 'medium' : 'low';
       setActiveWarning({ id: ++warningId.current, type: event.type, message: MESSAGES[event.type], severity, boxes: event.boxes ?? [], at: Date.now() });

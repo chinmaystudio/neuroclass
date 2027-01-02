@@ -1,3 +1,6 @@
+import { compareWindows, windowsFor } from './similarity';
+import { assignedQuestions } from './repo';
+import { validateVariants } from './domain';
 import { notifyClassroom } from '../notifications/notify';
 import { z } from 'zod';
 import { badRequest, conflict, db, dbFail, forbidden, notFound, type AuthedUser } from '../core/http';
@@ -97,6 +100,9 @@ export async function updateTest(testId: string, user: AuthedUser, raw: unknown)
   if (started > 0 && (meta.durationMinutes !== undefined || meta.config !== undefined || meta.examMode !== undefined)) {
     throw conflict('Students have already started this test. Duration, marking and mode can no longer change.');
   }
+  if (test.status !== 'draft' && meta.config &&
+      (meta.config.variantsPerSlot ?? 1) !== readConfig(test.config).variantsPerSlot)
+    throw conflict('Unpublish the unused test or duplicate it before changing the group size.');
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (meta.title !== undefined) patch.title = meta.title;
   if (meta.subject !== undefined) patch.subject = meta.subject;
@@ -108,6 +114,8 @@ export async function updateTest(testId: string, user: AuthedUser, raw: unknown)
   if (meta.scheduledStart !== undefined) patch.scheduled_start = meta.scheduledStart;
   if (meta.scheduledEnd !== undefined) patch.scheduled_end = meta.scheduledEnd;
   if (meta.config !== undefined) patch.config = meta.config;
+  if (started && meta.security && meta.security.singleDevice !== readSecurity(test.security).singleDevice)
+    throw conflict('The writing session policy cannot change after attempts start.');
   if (meta.security !== undefined) {
     patch.security = meta.security;
     patch.proctoring_enabled = meta.security.liveProctoring || meta.security.requireIdentityVerification;
@@ -128,11 +136,17 @@ export async function replaceQuestions(testId: string, user: AuthedUser, raw: un
   if (await countAttempts(testId) > 0) throw conflict('Students have already started this test, so its questions are locked. Duplicate the test to make changes.');
   // Older mobile/MCP clients send an array. Web editors also provide the version
   // they loaded, so a stale tab cannot overwrite a newer save.
+  if (test.status !== 'draft' && readConfig(test.config).variantsPerSlot > 1)
+    throw conflict('Unpublish the test or duplicate it before changing grouped variants.');
   const input = Array.isArray(raw) ? { questions: raw, version: test.paper_version }
     : z.object({ questions: z.array(z.unknown()), version: z.number().int().nonnegative() }).parse(raw);
   const questions = z.array(questionInputSchema).max(300).parse(input.questions);
   if (!questions.length && test.status !== 'draft') throw conflict('A published paper cannot be empty.');
   if (test.exam_mode === 'coding' && !questions.some((q) => q.type === 'coding')) throw badRequest('A coding exam needs at least one coding question.');
+  if (test.status !== 'draft' && questions.some(q => q.type === 'coding' &&
+      (!q.testCases.some(tc => tc.isHidden) || !q.testCases.some(tc => !tc.isHidden)))) {
+    throw badRequest('Each graded coding question needs a visible sample and a hidden case.');
+  }
   const rows = questions.map((q, position) => ({
     ...toStoredQuestion(q, position),
     cases: q.testCases.map((tc, i) => ({ position: i, input: tc.input, expected_output: tc.expectedOutput, is_hidden: tc.isHidden, weight: tc.weight })),
@@ -157,10 +171,16 @@ export async function publishTest(testId: string, user: AuthedUser, raw: unknown
   const codingWithoutCases = questions.filter((q) => q.type === 'coding');
   if (codingWithoutCases.length) {
     const cases = await loadTestCases(codingWithoutCases.map((q) => q.id), true);
-    const missing = codingWithoutCases.filter((q) => !cases.some((c) => c.question_id === q.id));
-    if (missing.length) throw badRequest('Every coding question needs at least one test case before publishing.');
+    if (codingWithoutCases.some(q =>
+      !cases.some(c => c.question_id === q.id && c.is_hidden) ||
+      !cases.some(c => c.question_id === q.id && !c.is_hidden))) {
+      throw badRequest('Each graded coding question needs a visible sample and a hidden case.');
+    }
   }
-  const total = questions.reduce((sum, q) => sum + Number(q.marks), 0);
+  const width = readConfig(test.config).variantsPerSlot;
+  try { validateVariants(questions, width); } catch (error) { throw badRequest((error as Error).message); }
+  const total = questions.filter((_, i) => i % width === 0).reduce((sum, q) => sum + Number(q.marks), 0);
+  if (test.passing_marks != null && Number(test.passing_marks) > total) throw badRequest('Passing marks exceed the assigned paper total.');
   const { data, error } = await db().from('tests').update({ status: 'published', scheduled_start: start ?? null, scheduled_end: end ?? null, published_at: new Date().toISOString(), total_marks: total, updated_at: new Date().toISOString() }).eq('id', testId).eq('paper_version', test.paper_version).select(TEST_COLUMNS).maybeSingle();
   if (error) dbFail('publish test', error);
   if (!data) throw conflict('The paper changed. Reload and review it before publishing.');
@@ -290,7 +310,7 @@ async function teacherAttempt(attemptId: string, user: AuthedUser) {
 
 export async function attemptReview(attemptId: string, user: AuthedUser) {
   const { attempt, test } = await teacherAttempt(attemptId, user);
-  const questions = await loadQuestions(test.id);
+  const questions = await assignedQuestions(test, attemptId);
   const cases = await loadTestCases(questions.filter((q) => q.type === 'coding').map((q) => q.id), true);
   const [{ data: answers }, { data: events }, { data: student }, { data: appeals }] = await Promise.all([
     db().from('attempt_answers').select('*').eq('attempt_id', attemptId),
@@ -327,7 +347,7 @@ export async function gradeAttempt(attemptId: string, user: AuthedUser, raw: unk
   const { attempt, test } = await teacherAttempt(attemptId, user);
   if (ACTIVE_ATTEMPT.includes(attempt.status)) throw conflict('This attempt is still in progress.');
   const input = gradeSchema.parse(raw);
-  const questions = await loadQuestions(test.id);
+  const questions = await assignedQuestions(test, attemptId);
   const byId = new Map(questions.map((q) => [q.id, q]));
   for (const g of input.grades) {
     const q = byId.get(g.questionId);
@@ -348,7 +368,7 @@ export async function gradeAttempt(attemptId: string, user: AuthedUser, raw: unk
 }
 
 export async function recomputeAttempt(attemptId: string, test: TestRow, user: AuthedUser | null, finalize: boolean, lease?: string) {
-  const questions = await loadQuestions(test.id);
+  const questions = await assignedQuestions(test, attemptId);
   const { data: answers, error: answerError } = await db().from('attempt_answers').select('question_id,awarded_marks,needs_manual_review').eq('attempt_id', attemptId);
   if (answerError) dbFail('load grades', answerError);
   const byQ = new Map((answers ?? []).map((a: any) => [a.question_id, a]));
@@ -373,7 +393,7 @@ export async function recomputeAttempt(attemptId: string, test: TestRow, user: A
 export async function reevaluateCoding(attemptId: string, user: AuthedUser) {
   const { attempt, test } = await teacherAttempt(attemptId, user);
   if (ACTIVE_ATTEMPT.includes(attempt.status)) throw conflict('This attempt is still in progress.');
-  const questions = await loadQuestions(test.id);
+  const questions = await assignedQuestions(test, attemptId);
   await evaluateAttemptCoding(attemptId, questions, readConfig(test.config));
   return recomputeAttempt(attemptId, test, user, true);
 }
@@ -392,7 +412,7 @@ export async function releaseResults(testId: string, user: AuthedUser, raw: unkn
 export async function liveMonitor(testId: string, user: AuthedUser) {
   const { test } = await teacherTest(testId, user);
   const { data: attempts, error } = await db().from('attempts')
-    .select('id,student_record_id,status,started_at,expires_at,heartbeat_at,camera_status,identity_status,warning_count,integrity_score,risk_level,proctoring_state,submitted_at')
+    .select('id,student_record_id,status,started_at,expires_at,heartbeat_at,camera_status,request_code,requested_at,watermark_id,question_order,identity_status,warning_count,integrity_score,risk_level,proctoring_state,submitted_at')
     .eq('test_id', testId).order('started_at', { ascending: false }).limit(500);
   if (error) dbFail('monitor attempts', error);
   const rows = attempts ?? [];
@@ -400,6 +420,12 @@ export async function liveMonitor(testId: string, user: AuthedUser) {
   const roster = ids.length ? await db().from('students').select('id,name,roll_number').in('id', ids) : { data: [] as any[] };
   const names = new Map((roster.data ?? []).map((s: any) => [s.id, s]));
   const openIds = rows.filter((a: any) => ACTIVE_ATTEMPT.includes(a.status)).map((a: any) => a.id);
+  const progress = new Map<string, { saved: number; lastSave: string | null }>();
+  if (openIds.length) {
+    const { data: counts, error: countError } = await db().rpc('nc_exam_progress', { p_test: testId });
+    if (countError) dbFail('exam progress', countError);
+    for (const row of counts ?? []) progress.set(row.attempt, row);
+  }
   const recent = openIds.length ? await db().from('proctoring_events').select('attempt_id,event_type,severity,occurred_at').in('attempt_id', openIds).order('occurred_at', { ascending: false }).limit(300) : { data: [] as any[] };
   const lastEvent = new Map<string, any>();
   (recent.data ?? []).forEach((e: any) => { if (!lastEvent.has(e.attempt_id)) lastEvent.set(e.attempt_id, e); });
@@ -412,6 +438,11 @@ export async function liveMonitor(testId: string, user: AuthedUser) {
       student: { name: names.get(a.student_record_id)?.name ?? 'Student', rollNumber: names.get(a.student_record_id)?.roll_number ?? null },
       status: a.status,
       online: a.heartbeat_at ? now - new Date(a.heartbeat_at).getTime() < 45_000 : false,
+      lastHeartbeat: a.heartbeat_at,
+      progress: progress.get(a.id) ?? null,
+      questionCount: a.question_order?.length ?? 0,
+      watermark: readSecurity(test.security).watermark ? a.watermark_id?.slice(0,8).toUpperCase() : null,
+      transfer: ACTIVE_ATTEMPT.includes(a.status) && a.requested_at && now - Date.parse(a.requested_at)<300000 ? a.request_code : null,
       cameraStatus: a.camera_status ?? 'unknown',
       identityStatus: a.identity_status,
       warningCount: a.warning_count,
@@ -470,3 +501,48 @@ export async function previewTest(testId: string, user: AuthedUser) {
 }
 
 export { gradeCoding, loadTest };
+
+export async function resolveTransfer(attemptId: string, user: AuthedUser, raw: unknown) {
+  const { test } = await teacherAttempt(attemptId,user);
+  const { code, approve } = z.object({ code: z.string().uuid(), approve: z.boolean() }).parse(raw);
+  const { data, error } = await db().rpc('nc_move_exam', { p_id: attemptId, p_owner: user.id, p_code: code, p_approve: approve });
+  if (error) dbFail('transfer exam', error);
+  if (!data) throw conflict('Request changed or expired. Refresh the monitor.');
+  await audit({ actor:user.id, classroomId:test.classroom_id, entityType:'attempt', entityId:attemptId,
+    action: approve ? 'session.transfer' : 'session.reject' });
+  return { approved: approve };
+}
+
+export async function compareCode(testId: string, user: AuthedUser, questionId: string) {
+  const { test } = await teacherTest(testId,user);
+  const question = (await loadQuestions(test.id)).find(q=>q.id===questionId && q.type==='coding');
+  if (!question) throw notFound('Coding question not found.');
+  const {data, error} = await db().from('attempts').select('id,student_id,student_record_id')
+    .eq('test_id',testId).in('status', FINISHED_ATTEMPT).order('submitted_at',{ascending:false}).limit(151);
+  if(error) dbFail('read submitted attempts',error);
+  const all = data ?? [];
+  const attempts = new Map<string,any>(all.slice(0,150).map((a:any)=>[a.id,a]));
+  if(!attempts.size) return { pairs:[], compared:0, limited:false };
+  const result=await db().from('attempt_answers').select('attempt_id,response,revision,saved_at')
+    .eq('question_id',questionId).in('attempt_id', Array.from(attempts.keys()));
+  if(result.error) dbFail('read submitted code',result.error);
+  const starter = new Map<string, Map<string,number>>();
+  const entries = (result.data ?? []).flatMap((a:any)=>{
+    const {language,source} = a.response ?? {};
+    if (typeof source !== 'string' || !source.trim() || typeof language !== 'string') return [];
+    if(!starter.has(language)) starter.set(language,windowsFor((question.coding?.starterCode as Record<string,string>)?.[language] ?? '',language));
+    const windows=windowsFor(source,language);
+    for(const key of starter.get(language)!.keys()) windows.delete(key);
+    if(windows.size<20) return [];
+    return [{ id:a.attempt_id as string, language, windows, revision:a.revision, savedAt:a.saved_at }];
+  });
+  const pairs=[];
+  for(let i=0;i<entries.length;i++) for(let j=i+1;j<entries.length;j++){
+    const a=entries[i], b=entries[j];
+    if(a.language!==b.language || attempts.get(a.id)?.student_id===attempts.get(b.id)?.student_id) continue;
+    const match=compareWindows(a.windows,b.windows);
+    if(match) pairs.push({ ...match, language:a.language, left:a.id, right:b.id, revisions:[a.revision,b.revision], savedAt:[a.savedAt,b.savedAt] });
+  }
+  await audit({actor:user.id,classroomId:test.classroom_id,entityType:'test',entityId:test.id,action:'similarity.review'});
+  return {pairs:pairs.sort((a,b)=>b.score-a.score).slice(0,30),compared:entries.length,limited:all.length>150||pairs.length>30};
+}

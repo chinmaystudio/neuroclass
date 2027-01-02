@@ -47,9 +47,12 @@ route('POST', 'tests/:testId/close', async (c) => teacher.setTestStatus(id(c, 't
 route('POST', 'tests/:testId/reopen', async (c) => teacher.setTestStatus(id(c, 'testId'), c.user, 'reopen'));
 route('POST', 'tests/:testId/archive', async (c) => teacher.setTestStatus(id(c, 'testId'), c.user, 'archive'));
 route('POST', 'tests/:testId/duplicate', async (c) => teacher.duplicateTest(id(c, 'testId'), c.user, await body(c)));
+route('GET', 'tests/:testId/similarity/:questionId', async (c) => teacher.compareCode(id(c, 'testId'), c.user, id(c, 'questionId')));
 route('GET', 'tests/:testId/results', async (c) => teacher.testResults(id(c, 'testId'), c.user));
 route('GET', 'tests/:testId/monitor', async (c) => teacher.liveMonitor(id(c, 'testId'), c.user));
 route('POST', 'tests/:testId/release-results', async (c) => teacher.releaseResults(id(c, 'testId'), c.user, await body(c)));
+route('POST', 'tests/:testId/transfer', async (c) => student.requestTransfer(id(c, 'testId'), c.user));
+route('POST', 'attempts/:attemptId/transfer', async (c) => teacher.resolveTransfer(id(c, 'attemptId'), c.user, await body(c)));
 route('POST', 'tests/:testId/attempts', async (c) => student.startAttempt(id(c, 'testId'), c.user));
 
 /* ------------------------------ Attempts ------------------------------ */
@@ -59,6 +62,7 @@ route('POST', 'attempts/:attemptId/identity', async (c) => proctoring.verifyIden
 route('POST', 'attempts/:attemptId/begin', async (c) => student.beginAttempt(id(c, 'attemptId'), c.user, await body(c, 4096)));
 route('PUT', 'attempts/:attemptId/answers/:questionId', async (c) => student.saveAnswer(id(c, 'attemptId'), id(c, 'questionId'), c.user, await body(c, 400_000)));
 route('POST', 'attempts/:attemptId/answers', async (c) => student.saveAnswersBatch(id(c, 'attemptId'), c.user, await body(c, 2_000_000)));
+route('POST', 'attempts/:attemptId/advance', async (c) => student.advanceQuestion(id(c, 'attemptId'), c.user, await body(c)));
 route('POST', 'attempts/:attemptId/submit', async (c) => student.submitAttempt(id(c, 'attemptId'), c.user));
 route('POST', 'attempts/:attemptId/heartbeat', async (c) => proctoring.heartbeat(id(c, 'attemptId'), c.user, await body(c)));
 route('POST', 'attempts/:attemptId/events', async (c) => proctoring.recordEvents(id(c, 'attemptId'), c.user, await body(c, 64_000)));
@@ -119,6 +123,8 @@ export async function dispatch(request: Request, segments: string[]): Promise<Re
       const params = Object.fromEntries(r.keys.map((k, i) => [k, match[i + 1]]));
       // Every route requires a valid Supabase session.
       const user = await authenticate(request);
+    const writer = request.headers.get('x-nc-exam-session');
+    if (writer && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(writer)) user.examWriter = writer.toLowerCase();
       const result = await r.handler({ request, user, params, url: new URL(request.url) });
       return json(request, result ?? {});
     }

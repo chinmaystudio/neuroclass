@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation, useParams } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider } from './context/AuthContext';
 import Navbar from './components/common/Navbar';
@@ -19,6 +19,18 @@ import { RouteErrorBoundary } from './components/common/RouteErrorBoundary';
 // Dashboards pull in TensorFlow, camera and attendance code. Loading them on
 // demand keeps the public landing page small.
 const InstructorDashboard = lazy(() => import('./components/instructor/InstructorDashboard').then((m) => ({ default: m.InstructorDashboard })));
+const SecureExam = lazy(() => import('./features/exam/SecureExam'));
+
+// A pasted link must not spend a student's attempt. Only a deliberate start
+// from the dashboard arms the history entry. Reload retains that entry.
+function ExamRoute() {
+  const { testId } = useParams();
+  const { state } = useLocation();
+  const navigate = useNavigate();
+  if (!testId || state?.openExam !== testId) return <Navigate to="/student/tests" replace />;
+  return <SecureExam key={testId} testId={testId} onExit={() => navigate('/student/tests', { replace: true })} />;
+}
+
 const StudentDashboard = lazy(() => import('./components/student/StudentDashboard').then((m) => ({ default: m.StudentDashboard })));
 const AIModuleDashboard = lazy(() => import('./components/ai/AIModuleDashboard').then((m) => ({ default: m.AIModuleDashboard })));
 const DirectoryConsentPage = lazy(() => import('./features/auth/DirectoryConsentPage'));
@@ -96,6 +108,7 @@ const AppContent = () => {
             } 
           />
           
+          <Route path="/student/exam/:testId" element={<SessionGuardian allowedRole="student"><ExamRoute /></SessionGuardian>} />
           <Route 
             path="/student/*" 
             element={

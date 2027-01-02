@@ -27,8 +27,9 @@ let pg: PgSupabase;
 /** What the browser liveness check (head turn + blink) reports. */
 const LIVE = JSON.stringify({ passed: true, durationMs: 4200, maxYawNegative: -26, maxYawPositive: 24, blinks: 1, frames: 46 });
 
-async function call(method: string, path: string, token: string | null, body?: unknown, form?: FormData) {
+async function call(method: string, path: string, token: string | null, body?: unknown, form?: FormData, writer?: string) {
   const headers: Record<string, string> = {};
+  if (writer) headers['X-NC-Exam-Session']=writer;
   if (token) headers.Authorization = `Bearer ${token}`;
   let payload: BodyInit | undefined;
   if (form) {
@@ -414,6 +415,103 @@ suite('consolidated LMS (integration)', () => {
     });
   });
 
+  it('keeps exam evidence under appeal and removes expired events without losing the receipt', async () => {
+    const draft = await call('POST','classrooms/'+CLASS_A+'/tests',T_A.token,{
+      title:'Retention check', durationMinutes:5,
+      security:{ requireFullscreen:false, evidenceRetentionDays:1 },
+    });
+    const path='tests/'+draft.body.id;
+    await call('PUT',path+'/questions',T_A.token,[mcq('Retention',0,1)]);
+    await call('POST',path+'/publish',T_A.token);
+    const exam=(await call('POST',path+'/attempts',S_A.token)).body;
+    const id=exam.attempt.id, attempt='attempts/'+id;
+    const event={events:[{type:'tab_hidden',eventKey:crypto.randomUUID()}]};
+    expect((await call('POST',attempt+'/events',S_A.token,event)).body.warningCount).toBe(1);
+    const receipt=(await call('POST',attempt+'/submit',S_A.token)).body.receipt;
+    const count=async()=>Number((await pg.pool.query('select count(*) as n from proctoring_events where attempt_id=$1',[id])).rows[0].n);
+    await pg.pool.query('select nc_prune_exam_events()');
+    expect(await count()).toBe(1);
+    await pg.pool.query("update attempts set finished_at=now()-interval '2 days' where id=$1",[id]);
+    await pg.pool.query("update proctoring_events set occurred_at=now()-interval '2 days' where attempt_id=$1",[id]);
+    await pg.pool.query("insert into assessment_appeals(attempt_id,classroom_id,student_user_id,reason) select id,classroom_id,student_id,'Review requested' from attempts where id=$1",[id]);
+    await pg.pool.query('select nc_prune_exam_events()');
+    expect(await count()).toBe(1);
+    await pg.pool.query("update assessment_appeals set status='accepted' where attempt_id=$1",[id]);
+    await pg.pool.query('select nc_prune_exam_events()');
+    expect(await count()).toBe(0);
+    expect((await call('GET',attempt,S_A.token)).body.attempt.receipt.id).toBe(receipt.id);
+  });
+
+  it('keeps a forward-only paper at one server-held position across retries and resume', async () => {
+    const draft = await call('POST','classrooms/'+CLASS_A+'/tests',T_A.token,{
+      title:'Step test', durationMinutes:5, security:{ requireFullscreen:false },
+      config:{ allowBackNavigation:false,releaseResultsImmediately:true },
+    });
+    const t='tests/'+draft.body.id;
+    await call('PUT',t+'/questions',T_A.token,[mcq('First',0,3),mcq('Last',0,3)]);
+    expect((await call('POST',t+'/publish',T_A.token)).status).toBe(200);
+    const list=(await call('GET','me/tests',S_A.token)).body;
+    expect(JSON.stringify(list)).toContain('"browserOnly":true');
+    const first=(await call('POST',t+'/attempts',S_A.token)).body;
+    expect(first.forward).toEqual({position:0,total:2,previousAnswered:0});
+    expect(first.questions).toHaveLength(1);
+    const a='attempts/'+first.attempt.id, questionId=first.questions[0].id;
+    const answer={response:{optionIds:['o1']},revision:1};
+    expect((await call('PUT',a+'/answers/'+questionId,S_A.token,answer)).body.saved).toBe(true);
+    const next=(await call('POST',a+'/advance',S_A.token,{questionId})).body;
+    expect(next.forward).toEqual({position:1,total:2,previousAnswered:1});
+    expect(next.answers).toEqual({});
+    expect(next.questions).toHaveLength(1);
+    expect(next.questions[0].id).not.toBe(questionId);
+    expect((await call('POST',a+'/advance',S_A.token,{questionId})).body.questions).toEqual(next.questions);
+    expect((await call('GET',a,S_A.token)).body.questions).toEqual(next.questions);
+    expect((await call('PUT',a+'/answers/'+questionId,S_A.token,{...answer,revision:2})).status).toBe(409);
+    expect((await call('PUT',a+'/answers/'+next.questions[0].id,S_A.token,answer)).body.saved).toBe(true);
+    const final=(await call('POST',a+'/submit',S_A.token)).body;
+    expect(final.receipt.revisions).toEqual({[questionId]:1,[next.questions[0].id]:1});
+    expect(final.score).toBe(6);
+  });
+
+  it('assigns a stable variant, deduplicates signals and transfers a saved attempt with teacher approval', async () => {
+    const oldSession = crypto.randomUUID(), newSession = crypto.randomUUID();
+    const client = (writer:string, method:string,path:string,body?:unknown)=>call(method,path,S_A.token,body,undefined,writer);
+    const draft = await call('POST','classrooms/'+CLASS_A+'/tests',T_A.token,{
+      title:'Transferred paper', durationMinutes:5, security:{ requireFullscreen:false, singleDevice:true,watermark:true },
+      config:{ variantsPerSlot:2,releaseResultsImmediately:true },
+    });
+    const t='tests/'+draft.body.id;
+    const saved=await call('PUT',t+'/questions',T_A.token,[mcq('A',0,3),mcq('B',0,3)]);
+    expect(saved.status).toBe(200);
+    const live=await call('POST',t+'/publish',T_A.token);
+    expect(live.body.totalMarks).toBe(3);
+    expect((await call('POST',t+'/attempts',S_A.token)).status).toBe(409);
+    const first=(await client(oldSession,'POST',t+'/attempts')).body;
+    expect(first.questions).toHaveLength(1);
+    expect(first.attempt.watermark).toMatch(/^[0-9A-F]{8}$/);
+    const q=first.questions[0];
+    const a='attempts/'+first.attempt.id;
+    expect((await client(oldSession,'PUT',a+'/answers/'+q.id,{response:{optionIds:['o1']},revision:1})).body.saved).toBe(true);
+    const event={events:[{type:'tab_hidden',eventKey:crypto.randomUUID()}]};
+    for(let i=0;i<2;i++)expect((await client(oldSession,'POST',a+'/events',event)).body.warningCount).toBe(1);
+    expect((await client(newSession,'GET',a)).status).toBe(409);
+    const ticket=await client(newSession,'POST',t+'/transfer');
+    const row=(await call('GET',t+'/monitor',T_A.token)).body.attempts[0];
+    expect(row.progress.saved).toBe(1);
+    expect(row.transfer.slice(0,8).toUpperCase()).toBe(ticket.body.code);
+    const move={code:row.transfer,approve:true};
+    // Classroom ownership checks intentionally conceal attempts outside the roster.
+    expect((await call('POST',a+'/transfer',T_B.token,move)).status).toBe(404);
+    expect((await call('POST',a+'/transfer',T_A.token,move)).status).toBe(200);
+    expect((await call('POST',a+'/transfer',T_A.token,move)).status).toBe(409);
+    expect((await client(oldSession,'POST',a+'/submit')).status).toBe(409);
+    const resumed=(await client(newSession,'POST',t+'/attempts')).body;
+    expect(resumed.questions[0].id).toBe(q.id);
+    expect(resumed.answers[q.id].revision).toBe(1);
+    expect((await client(newSession,'POST',a+'/submit')).body).toMatchObject({score:3,maxScore:3});
+    expect((await call('GET',a+'/review',T_A.token)).body.questions).toHaveLength(1);
+    expect((await call('GET',t+'/similarity/'+q.id,S_A.token)).status).toBe(403);
+  });
+
   describe('Scenario D — coding exam with hidden test cases', () => {
     const sandbox: ExecutionProvider = { name: 'fake-sandbox', execute: async ({ source, stdin }) => {
       // Simulates a correct "double the number" program and a broken one.
@@ -457,11 +555,20 @@ suite('consolidated LMS (integration)', () => {
       expect(rows[0]).toMatchObject({ status: 'evaluated', score: 10 });
       expect(rows[0].evaluation).toMatchObject({ passed: 2, total: 2 });
     });
+    it('keeps a sample-only coding paper in draft regardless of device policy', async () => {
+      const draft=await call('POST','classrooms/'+CLASS_A+'/tests',T_A.token,{title:'Practice case',durationMinutes:5});
+      const path='tests/'+draft.body.id;
+      const q={type:'coding',prompt:'Double the input',marks:1,coding:{languages:['python']},
+        testCases:[{input:'1',expectedOutput:'2',isHidden:false}]};
+      expect((await call('PUT',path+'/questions',T_A.token,[q])).status).toBe(200);
+      expect((await call('POST',path+'/publish',T_A.token)).status).toBe(400);
+    });
+
     it('marks coding answers for review when the sandbox is down', async () => {
       __setProviderForTests(null);
       delete process.env.CODE_RUNNER_PROVIDER;
       const created = await call('POST', `classrooms/${CLASS_A}/tests`, T_A.token, { title: 'Runner down', durationMinutes: 5, security: { requireFullscreen: false } });
-      await call('PUT', `tests/${created.body.id}/questions`, T_A.token, [{ type: 'coding', prompt: 'x', marks: 5, coding: { languages: ['python'] }, testCases: [{ input: '1', expectedOutput: '2' }] }]);
+      await call('PUT', `tests/${created.body.id}/questions`, T_A.token, [{ type: 'coding', prompt: 'x', marks: 5, coding: { languages: ['python'] }, testCases: [{ input: '1', expectedOutput: '2' }, { input: '2', expectedOutput: '4', isHidden: false }] }]);
       await call('POST', `tests/${created.body.id}/publish`, T_A.token, {});
       const a = (await call('POST', `tests/${created.body.id}/attempts`, S_A.token)).body;
       await call('PUT', `attempts/${a.attempt.id}/answers/${a.questions[0].id}`, S_A.token, { response: { language: 'python', source: 'print(2)' } });

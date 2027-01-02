@@ -24,7 +24,7 @@ export const conflict = (message: string, details?: unknown) => new ApiError(409
 export const tooMany = (message = 'Too many requests. Please slow down.') => new ApiError(429, message, 'rate_limited');
 export const unavailable = (message: string) => new ApiError(503, message, 'unavailable');
 
-export type AuthedUser = { id: string; email: string | null; user: User; verifiedMcpProfile?: { role: 'teacher' | 'student' | null; displayName: string | null; emailNotifications: boolean } };
+export type AuthedUser = { examWriter?: string; id: string; email: string | null; user: User; verifiedMcpProfile?: { role: 'teacher' | 'student' | null; displayName: string | null; emailNotifications: boolean } };
 
 let serviceClient: SupabaseClient | null = null;
 
@@ -134,6 +134,7 @@ export function errorResponse(request: Request, error: unknown): Response {
 /** Converts a Supabase/PostgREST error into an ApiError without exposing internals. */
 export function dbFail(context: string, error: { message?: string; code?: string } | null | undefined): never {
   console.error(`[db] ${context}`, error?.code, error?.message);
+  if (error?.code === 'NC003') throw conflict('The active exam has moved to another browser.');
   if (error?.code === 'NC001') throw conflict('The test has changed, closed or been reviewed. Reload it or duplicate it for a new sitting.');
     if (error?.code === 'NC002') throw conflict('The answer window has closed. Check the submission receipt.');
     if (error?.code === '23505') throw conflict('This action conflicts with an existing record.');

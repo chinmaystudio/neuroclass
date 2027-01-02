@@ -36,10 +36,12 @@ export type EditableQuestion = {
 };
 
 export type TestConfig = {
+  variantsPerSlot?: number;
   attemptLimit: number; shuffleQuestions: boolean; shuffleOptions: boolean; negativeMarking: boolean; allowBackNavigation: boolean;
   releaseResultsImmediately: boolean; showCorrectAnswers: boolean; submissionGraceSeconds: number;
 };
 export type SecurityConfig = {
+  singleDevice?: boolean; watermark?: boolean;
   requireCamera: boolean; requireIdentityVerification: boolean; livenessCheck: boolean; requireFullscreen: boolean; tabSwitchDetection: boolean; blockClipboard: boolean;
   liveProctoring: boolean; identityRecheckSeconds: number; proctoringFailurePolicy: 'block' | 'warn' | 'manual_review';
   cameraDisconnectPolicy: 'flag' | 'pause'; fullscreenExitPolicy: 'flag' | 'pause'; warningEscalationThreshold: number;
@@ -72,7 +74,8 @@ export type StudentQuestion = {
 
 export type ExamReceipt = { id: string; submittedAt: string; attemptId: string; revisions: Record<string, number> };
 export type AttemptState = {
-  attempt: { receipt?: ExamReceipt | null; id: string; status: string; attemptNumber: number; startedAt: string; expiresAt: string | null; identityStatus: 'not_required' | 'pending' | 'verified' | 'failed' | 'manual_review'; consentAt: string | null; warningCount: number };
+  forward?: { position: number; total: number; previousAnswered: number };
+  attempt: { recoveryScope?: string; watermark?: string | null; receipt?: ExamReceipt | null; id: string; status: string; attemptNumber: number; startedAt: string; expiresAt: string | null; identityStatus: 'not_required' | 'pending' | 'verified' | 'failed' | 'manual_review'; consentAt: string | null; warningCount: number };
   serverTime: string;
   test: { id: string; title: string; instructions: string | null; description: string | null; durationMinutes: number; totalMarks: number; examMode: 'standard' | 'coding'; allowBackNavigation: boolean; security: Pick<SecurityConfig, 'requireCamera' | 'requireIdentityVerification' | 'livenessCheck' | 'requireFullscreen' | 'tabSwitchDetection' | 'blockClipboard' | 'liveProctoring' | 'identityRecheckSeconds' | 'proctoringFailurePolicy' | 'cameraDisconnectPolicy' | 'fullscreenExitPolicy' | 'thresholds'> };
   questions: StudentQuestion[];
@@ -109,8 +112,9 @@ export type Submission = {
   score?: number | null; penaltyPercent?: number; finalScore?: number | null; feedback?: string | null; evaluatedAt?: string | null; returnedAt?: string | null;
 };
 
-export const DEFAULT_CONFIG: TestConfig = { attemptLimit: 1, shuffleQuestions: false, shuffleOptions: false, negativeMarking: false, allowBackNavigation: true, releaseResultsImmediately: false, showCorrectAnswers: false, submissionGraceSeconds: 20 };
+export const DEFAULT_CONFIG: TestConfig = { variantsPerSlot: 1, attemptLimit: 1, shuffleQuestions: false, shuffleOptions: false, negativeMarking: false, allowBackNavigation: true, releaseResultsImmediately: false, showCorrectAnswers: false, submissionGraceSeconds: 20 };
 export const DEFAULT_SECURITY: SecurityConfig = {
+  singleDevice: false, watermark: false,
   requireCamera: false, requireIdentityVerification: false, livenessCheck: true, requireFullscreen: true, tabSwitchDetection: true, blockClipboard: true, liveProctoring: false,
   identityRecheckSeconds: 180, proctoringFailurePolicy: 'warn', cameraDisconnectPolicy: 'flag', fullscreenExitPolicy: 'flag', warningEscalationThreshold: 5,
   thresholds: { lookAwaySeconds: 4, headYawDegrees: 35, headPitchDegrees: 25, faceAbsentSeconds: 5, multiFaceSeconds: 2, cooldownSeconds: 20 }, evidenceRetentionDays: 30,
