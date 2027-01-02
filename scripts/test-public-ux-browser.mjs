@@ -122,12 +122,17 @@ try {
   console.log('Signed-in shell UI-kit drawer breakpoint and focus passed using synthetic page.');
 
   await page.goto(base+'/__generated-questions-fixture');
-  await page.getByPlaceholder("e.g. Newton's laws of motion").fill('Synthetic questions');
+  await page.getByLabel('Question source').selectOption('cloud'); // Local fixture only: no provider connection.
+  await page.getByLabel('Topic').fill('Synthetic questions');
   await page.getByRole('button',{name:'Generate',exact:true}).click();
-  await page.getByRole('button',{name:'Add 1 question',exact:true}).waitFor();
-  assert.equal(await page.getByText('Answer key unresolved:',{exact:false}).count(),3);
-  await page.getByRole('button',{name:/Unmatched answer/}).click();
-  await page.getByRole('button',{name:'Add 2 questions',exact:true}).click();
+  await page.getByRole('button',{name:'Select resolved',exact:true}).waitFor();
+  assert.equal(await page.getByText('Answer key unresolved.',{exact:false}).count(),1);
+  assert.equal(await page.getByText('Duplicate answer',{exact:true}).count(),0);
+  assert.equal(await page.getByText('Malformed choices',{exact:true}).count(),0);
+  await page.getByRole('button',{name:'Select resolved',exact:true}).click();
+  await page.getByRole('button',{name:'Add 1 selected',exact:true}).waitFor();
+  await page.getByRole('checkbox',{name:/Unmatched answer/}).check();
+  await page.getByRole('button',{name:'Add 2 selected',exact:true}).click();
   const added=JSON.parse(await page.getByTestId('added').textContent());
   assert.deepEqual(added[0].correct,['blue']);
   assert.deepEqual(added[1].correct,[]);

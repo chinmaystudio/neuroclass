@@ -10,10 +10,10 @@ import '../../frontend/index.css';
 api.postLegacy = async <T,>(path: string) => {
   if (path !== '/api/ai/generate-test') throw new Error('Unexpected request');
   return {test:{questions:[
-    {text:'Match the correct answer',options:['red','blue'],correctAnswer:'BLUE'},
-    {text:'Unmatched answer',options:['red','blue'],correctAnswer:'C'},
-    {text:'Duplicate answer',options:['red','RED'],correctAnswer:'red'},
-    {text:'Malformed choices',options:[null,3,'red','blue'],correctAnswer:'unknown'}
+    {text:'Match the correct answer',type:'mcq',options:['red','blue','green','yellow'],correctAnswer:'BLUE',explanation:''},
+    {text:'Unmatched answer',type:'mcq',options:['red','blue','green','yellow'],correctAnswer:'C',explanation:''},
+    {text:'Duplicate answer',type:'mcq',options:['red','RED','blue','green'],correctAnswer:'red',explanation:''},
+    {text:'Malformed choices',type:'mcq',options:[null,3,'red','blue'],correctAnswer:'unknown',explanation:''}
   ]}} as T;
 };
 function Fixture(){
