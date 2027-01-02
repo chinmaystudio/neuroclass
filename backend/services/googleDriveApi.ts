@@ -15,7 +15,7 @@ import {
 } from './googleDriveService';
 
 const json = (request: Request, body: unknown, status = 200) => withCors(NextResponse.json(body, { status }), request.headers.get('origin'));
-const redirect = (url: string, status = 302) => NextResponse.redirect(url, status);
+const redirect = (url: string, status = 302) => NextResponse.redirect(url, { status, headers: { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' } });
 
 function classroomIdFrom(request: Request): string {
   return boundedString(new URL(request.url).searchParams.get('classroomId'), 80);
@@ -80,12 +80,14 @@ export async function uploadDriveFile(request: Request): Promise<Response> {
   const auth = await requireAuth(request as any);
   if ('response' in auth) return auth.response;
   try {
+    if (Number(request.headers.get('content-length')) > 15 * 1024 * 1024 + 65536) return json(request, { error: 'Material exceeds 15 MB.' }, 413);
     const form = await request.formData();
     const classroomId = boundedString(form.get('classroomId'), 80);
     const file = form.get('file');
     if (!classroomId || !(file instanceof File)) return json(request, { error: 'classroomId and file are required.' }, 400);
     const { data: classroom } = await supabase.from('classrooms').select('id,name').eq('id', classroomId).eq('user_id', auth.userId).maybeSingle();
     if (!classroom) return json(request, { error: 'You do not own this classroom.' }, 403);
+    if (file.size > 15 * 1024 * 1024) return json(request, { error: 'Material exceeds 15 MB.' }, 413);
     const driveFile = await uploadToClassroomDrive(auth.userId, classroomId, file.name, file.type, Buffer.from(await file.arrayBuffer()));
     const imported = await downloadSelectedDriveFile(auth.userId, classroomId, driveFile.id);
     const result = await persistClassroomMaterial({

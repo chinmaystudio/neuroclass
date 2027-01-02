@@ -1,3 +1,4 @@
+import { validateMaterial } from '../lib/validateMaterial';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { google, drive_v3 } from 'googleapis';
@@ -196,6 +197,7 @@ export async function uploadToClassroomDrive(userId: string, classroomId: string
   const extension = fileName.toLowerCase().split('.').pop() || '';
   if (!supportedMimeType(mimeType) || !['pdf', 'txt', 'md', 'csv', 'json', 'docx'].includes(extension)) throw Object.assign(new Error('Unsupported material type. Upload PDF, DOCX, TXT, Markdown, CSV, or JSON.'), { status: 415 });
   if (!bytes.length || bytes.length > MAX_DRIVE_IMPORT_BYTES) throw Object.assign(new Error('Material must be between 1 byte and 15 MB.'), { status: 413 });
+  validateMaterial(fileName, mimeType, bytes);
   const { folder, drive } = await classroomFolderForTeacher(userId, classroomId);
   const created = await drive.files.create({
     requestBody: { name: fileName.slice(0, 240), mimeType, parents: [folder.drive_folder_id] },

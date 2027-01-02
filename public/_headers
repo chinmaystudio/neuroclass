@@ -26,9 +26,13 @@
   Referrer-Policy: no-referrer
 
 /auth/*
+  Cache-Control: private, no-store
+  Referrer-Policy: no-referrer
   X-Robots-Tag: noindex, nofollow
 
 /attendance/*
+  Cache-Control: private, no-store
+  Referrer-Policy: no-referrer
   X-Robots-Tag: noindex, nofollow
 
 /ui-kit
