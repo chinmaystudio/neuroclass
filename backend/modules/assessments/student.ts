@@ -8,7 +8,7 @@ import {
   toStudentQuestion, validateResponse, type QuestionRow,
 } from './domain';
 import { assignedQuestions, durationOf, loadQuestions, loadTest, loadTestCases, loadTestWithAccess, TEST_COLUMNS, type TestRow } from './repo';
-import { processGrade } from './grading';
+import { processGradeAfterSubmit } from './grading';
 
 const OPEN = ['calibrating', 'in_progress'];
 const FINISHED = ['submitted', 'auto_submitted', 'evaluated', 'flagged'];
@@ -349,7 +349,7 @@ export async function finalizeAttempt(attempt: AttemptRow, test: TestRow, source
   if (!won) return false;
   const reason = isExpired(attempt.expires_at) ? 'timeout' : source;
   await audit({ actor: attempt.student_id, classroomId: test.classroom_id, entityType: 'attempt', entityId: attempt.id, action: 'submit.' + reason });
-  await processGrade(attempt.id).catch(() => console.error('[exam] queued for recovery', attempt.id));
+  await processGradeAfterSubmit(attempt.id).catch(() => console.error('[exam] queued for recovery', attempt.id));
   return true;
 }
 

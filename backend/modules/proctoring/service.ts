@@ -1,4 +1,4 @@
-import { processGrade } from '../assessments/grading';
+import { processGradeAfterSubmit } from '../assessments/grading';
 import { audit } from '../core/access';
 import { z } from 'zod';
 import { conflict, db, dbFail, durableRateLimit, rateLimit, readForm, unavailable, type AuthedUser, ApiError } from '../core/http';
@@ -92,7 +92,7 @@ export async function recordEvents(attemptId: string, user: AuthedUser, raw: unk
     if (data.submitted) {
       await audit({ actor: user.id, classroomId: test.classroom_id, entityType: 'attempt',
         entityId: attempt.id, action: 'submit.' + data.submissionSource });
-      await processGrade(attempt.id).catch(() => console.error('[exam] fullscreen submission queued for recovery'));
+      await processGradeAfterSubmit(attempt.id).catch(() => console.error('[exam] fullscreen submission queued for recovery'));
     }
     return { ...data, pauseRequired: false };
   }

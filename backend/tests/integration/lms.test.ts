@@ -1,4 +1,4 @@
-import { processGrade, runExamWorker } from '../../modules/assessments/grading';
+import { processGrade, processGradeAfterSubmit, runExamWorker } from '../../modules/assessments/grading';
 /**
  * End-to-end API tests for the consolidated LMS against a real PostgreSQL
  * database (see prepare-db.sh). Run with:
@@ -399,6 +399,33 @@ suite('consolidated LMS (integration)', () => {
       const result = await call('GET', path + '/result', S_A.token);
       expect(result.body).toMatchObject({ status: 'evaluated', score: 3, receipt: { revisions: { [qid]: 4 } } });
       expect(await processGrade(aid)).toBeNull();
+    });
+    it('recovers the targeted grading claim when a duplicate briefly locks the submitted row', async () => {
+      const { aid, path } = await start(await paper());
+      expect((await pg.rpc('nc_submit_exam', { p_id: aid, p_student: S_A.id, p_timeout_only: false })).data).toBe(true);
+      const lock = await pg.pool.connect();
+      let locked = false;
+      const waits: number[] = [];
+      try {
+        await lock.query('BEGIN');
+        locked = true;
+        await lock.query('SELECT id FROM public.attempts WHERE id=$1 FOR UPDATE', [aid]);
+        expect(await processGradeAfterSubmit(aid, processGrade, async (delay) => {
+          waits.push(delay);
+          if (locked) {
+            await lock.query('COMMIT');
+            locked = false;
+          }
+        })).toBe('complete');
+        expect(waits).toEqual([20]);
+        const result = await call('GET', path + '/result', S_A.token);
+        expect(result.body).toMatchObject({ status: 'evaluated', score: 3 });
+        const row = (await pg.pool.query('SELECT grading_tries FROM public.attempts WHERE id=$1', [aid])).rows[0];
+        expect(row.grading_tries).toBe(1);
+      } finally {
+        if (locked) await lock.query('ROLLBACK');
+        lock.release();
+      }
     });
     it('makes the final save and receipt agree when submission races a save', async () => {
       const { aid, path, qid } = await start(await paper());

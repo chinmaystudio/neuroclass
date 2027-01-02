@@ -65,6 +65,24 @@ export async function processGrade(attemptId?: string) {
   return exhausted ? 'attention' : retry ? 'retry' : 'complete';
 }
 
+// A duplicate submit can briefly lock the just-submitted row, so SKIP LOCKED
+// may return null even though this request committed its durable grading job.
+// Retry only the targeted claim, not grading or external provider execution.
+// The database lease remains the single authority; a genuinely busy worker
+// keeps its lease, and the scheduled worker recovers any unclaimed job.
+export async function processGradeAfterSubmit(
+  attemptId: string,
+  claim = processGrade,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise(resolve => setTimeout(resolve, ms)),
+) {
+  for (const delay of [0, 20, 60, 120]) {
+    if (delay) await wait(delay);
+    const result = await claim(attemptId);
+    if (result !== null) return result;
+  }
+  return null;
+}
+
 export async function runExamWorker(budgetMs = 45_000) {
   const end = Date.now() + budgetMs;
   const { data, error } = await db().rpc('nc_expire_exams', { p_limit: 250 });
