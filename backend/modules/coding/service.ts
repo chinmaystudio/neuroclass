@@ -69,10 +69,14 @@ export async function runCode(user: AuthedUser, raw: unknown) {
   if (!enabledLanguages().includes(input.language)) throw badRequest(`${LANGUAGES[input.language].label} is not enabled on this server.`);
   const ctx = await resolveRunContext(user, input);
   if (!ctx.allowedLanguages.includes(input.language)) throw badRequest(`${LANGUAGES[input.language].label} is not allowed for this question.`);
-  // Durable per-user cap that holds across serverless instances.
-  const since = new Date(Date.now() - 60 * 60_000).toISOString();
-  const { count } = await db().from('code_execution_jobs').select('id', { count: 'exact', head: true }).eq('user_id', user.id).gte('created_at', since);
-  if ((count ?? 0) >= Number(process.env.CODE_RUNNER_HOURLY_LIMIT || 240)) throw tooMany('You have reached the hourly code-run limit. Please wait before running more code.');
+  if (input.mode !== 'custom' && !ctx.cases.length) throw badRequest('There are no visible sample test cases. Use custom input instead.');
+  const configured = Number(process.env.CODE_RUNNER_HOURLY_LIMIT || 240);
+  const maximum = Number.isSafeInteger(configured) && configured > 0 ? Math.min(configured, 100000) : 240;
+  const { data: allowed, error: quotaError } = await db().rpc('nc_rate_limit_hit', {
+    p_bucket: 'interactive_code', p_subject: user.id, p_window_seconds: 3600, p_max: maximum,
+  });
+  if (quotaError) dbFail('reserve execution', quotaError);
+  if (allowed !== true) throw tooMany('You have reached the hourly code-run limit. Please wait before running more code.');
 
   const provider = getProvider();
   let payload: Record<string, unknown>;
@@ -81,7 +85,6 @@ export async function runCode(user: AuthedUser, raw: unknown) {
     payload = { mode: 'custom', run };
     await logJob(user, ctx, input, 'run', provider.name, run.status, { exitCode: run.exitCode, timeMs: run.timeMs, memoryKb: run.memoryKb });
   } else {
-    if (!ctx.cases.length) throw badRequest('There are no visible sample test cases. Use custom input instead.');
     const { results, compileError } = await runTestCases(provider, input.language, input.source, ctx.cases, ctx.limits);
     const visible = ctx.canSeeHidden ? results : redactForStudent(results);
     payload = { mode: input.mode, compileError, results: visible, passed: results.filter((r) => r.passed).length, total: results.length };

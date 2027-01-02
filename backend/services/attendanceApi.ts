@@ -321,6 +321,13 @@ export async function verifyAttendance(request: Request): Promise<Response> {
     const challengeExpiry = Date.parse(session.challenge_expires_at || session.ends_at || '');
     const expired = session.status !== 'open' || !Number.isFinite(expiresAt) || expiresAt <= now ||
       !Number.isFinite(challengeExpiry) || challengeExpiry <= now;
+    if (!expired) {
+      const { data: permitted, error: quotaError } = await supabase.rpc('nc_rate_limit_hit', {
+        p_bucket: 'attendance_challenge', p_subject: user.id + ':' + session.id, p_window_seconds: 900, p_max: 8,
+      });
+      if (quotaError) return json({ error: 'Unable to confirm attendance right now. Please retry.' }, 503);
+      if (permitted !== true) return json({ error: 'Too many attempts. Ask your instructor for assistance.' }, 429);
+    }
     const validPin = Boolean(pin && session.pin_hash && hash(pin) === session.pin_hash);
     const validToken = Boolean(challengeToken && session.challenge_token_hash && hash(challengeToken) === session.challenge_token_hash);
     // This route never accepts client-provided face, liveness or location

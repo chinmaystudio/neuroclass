@@ -1,3 +1,4 @@
+import { validateMaterial } from '../lib/validateMaterial';
 import { createHash, randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { isSupabaseServiceRoleConfigured, supabase } from '../database/supabase';
@@ -84,6 +85,7 @@ export async function persistClassroomMaterial(input: PersistClassroomMaterialIn
 
   const extension = extensionFor(input.fileName);
   if (!EXTENSIONS.has(extension)) throw Object.assign(new Error('Unsupported material extension.'), { status: 415 });
+  validateMaterial(input.fileName, input.mimeType, input.bytes);
   const checksum = createHash('sha256').update(input.bytes).digest('hex');
   const bucket = process.env.CLASSROOM_MATERIALS_BUCKET || 'classroom-materials';
   const prefix = input.sourceType === 'google_drive' ? 'drive' : 'upload';
@@ -135,10 +137,12 @@ export async function persistClassroomMaterial(input: PersistClassroomMaterialIn
 export async function uploadClassroomMaterial(request: Request): Promise<Response> {
   try {
     const { user } = await requireUser(request);
+    if (Number(request.headers.get('content-length')) > MAX_BYTES + 65536) return json({ error: 'Material exceeds 15 MB.' }, 413, request);
     const form = await request.formData();
     const classroomId = clean(form.get('classroomId'), 80);
     const file = form.get('file');
     if (!classroomId || !(file instanceof File)) return json({ error: 'classroomId and file are required.' }, 400, request);
+    if (file.size > MAX_BYTES) return json({ error: 'Material exceeds 15 MB.' }, 413, request);
     const classroom = await ownedClassroom(classroomId, user.id);
     const result = await persistClassroomMaterial({ classroomId: classroom.id, uploaderId: user.id, fileName: file.name, mimeType: file.type, bytes: Buffer.from(await file.arrayBuffer()), sourceType: 'local_upload' });
     return json(result, 200, request);

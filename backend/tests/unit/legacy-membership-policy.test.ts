@@ -5,11 +5,11 @@ import { __setDbForTests } from '../../modules/core/http';
 import { exactEmailPattern, lookupEnrollment, verifiedLoginEmail } from '../../modules/core/membership';
 import { confirmedEnrollmentEmail, findEnrollment } from '../../modules/core/access';
 
-const { from, getUser, getUserById, sendAttendanceConfirmationEmail, generateLink } = vi.hoisted(() => ({
-  from: vi.fn(), getUser: vi.fn(), getUserById: vi.fn(), sendAttendanceConfirmationEmail: vi.fn(), generateLink: vi.fn(),
+const { from, rpc, getUser, getUserById, sendAttendanceConfirmationEmail, generateLink } = vi.hoisted(() => ({
+  from: vi.fn(), rpc: vi.fn(), getUser: vi.fn(), getUserById: vi.fn(), sendAttendanceConfirmationEmail: vi.fn(), generateLink: vi.fn(),
 }));
 vi.mock('../../database/supabase', () => ({
-  supabase: { from, auth: { getUser, admin: { getUserById, generateLink } } },
+  supabase: { from, rpc, auth: { getUser, admin: { getUserById, generateLink } } },
   isSupabaseServiceRoleConfigured: () => true,
 }));
 vi.mock('../../lib/attendanceEmail', () => ({ sendAttendanceConfirmationEmail }));
@@ -59,6 +59,7 @@ beforeEach(() => {
   calls = [];
   inserts = [];
   vi.clearAllMocks();
+  rpc.mockResolvedValue({data:true,error:null});
   getUser.mockImplementation(async () => ({data:{user:actor}, error:null}));
   getUserById.mockImplementation(async () => ({data:{user:actor}, error:null}));
   sendAttendanceConfirmationEmail.mockResolvedValue(undefined);
@@ -215,6 +216,19 @@ describe('stored attendance policy',()=>{
     expect(body.stats).toMatchObject({score:0,liveness:0,confidence:100});
     expect(inserts.filter(i=>i.table==='attendance')).toHaveLength(1);
     expect(inserts.find(i=>i.table==='attendance')?.row).toMatchObject({status:'Present',student_id:'roster-fixture'});
+  });
+  it('denies a valid challenge when the shared attempt quota is exhausted',async()=>{
+    rpc.mockResolvedValueOnce({data:false,error:null});
+    const response=await verifyAttendance(verifyRequest({pin:'123456'}));
+    expect(response.status).toBe(429);
+    expect(rpc).toHaveBeenCalledWith('nc_rate_limit_hit',{p_bucket:'attendance_challenge',p_subject:UID+':'+SESSION,p_window_seconds:900,p_max:8});
+    expect(inserts).toEqual([]);
+    expect(sendAttendanceConfirmationEmail).not.toHaveBeenCalled();
+  });
+  it('fails closed on shared quota service errors without writing attendance',async()=>{
+    rpc.mockResolvedValueOnce({data:null,error:{code:'synthetic'}});
+    expect((await verifyAttendance(verifyRequest({pin:'123456'}))).status).toBe(503);
+    expect(inserts).toEqual([]);
   });
   it('fails closed when the challenge expiry is past even if session is otherwise open',async()=>{
     challengeEnd=new Date(Date.now()-1_000).toISOString();
