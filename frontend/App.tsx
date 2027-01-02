@@ -15,6 +15,7 @@ import { AuthModal } from './components/auth/AuthModal';
 import { SessionGuardian } from './components/auth/SessionGuardian';
 import { Button, FeedbackProvider, Spinner } from './components/ui';
 import { RouteErrorBoundary } from './components/common/RouteErrorBoundary';
+import { ReleaseNotice, ReleaseNotesPage } from './features/public/ReleaseNotes';
 
 // Dashboards pull in TensorFlow, camera and attendance code. Loading them on
 // demand keeps the public landing page small.
@@ -84,6 +85,7 @@ const AppContent = () => {
           <Route path="/help" element={<HelpIndexPage />} />
           <Route path="/help/:slug" element={<GuidePage />} />
           <Route path="/download" element={<DownloadPage />} />
+          <Route path="/release-notes" element={<ReleaseNotesPage />} />
           <Route path="/about" element={<AboutPage />} />
           <Route path="/contact" element={<ContactPage />} />
           <Route path="/privacy" element={<PrivacyPage />} />
@@ -125,6 +127,7 @@ const AppContent = () => {
         </RouteErrorBoundary>
       </div>
 
+      {!isAuthModalOpen && !showAIModule && <ReleaseNotice pathname={pathname} />}
       <AnimatePresence>
         {showAIModule && (
           <RouteErrorBoundary pathname={pathname} fallback={<div role="alert" className="fixed inset-x-4 top-20 z-[200] mx-auto max-w-sm rounded-card border border-line bg-surface p-5 shadow-dialog">

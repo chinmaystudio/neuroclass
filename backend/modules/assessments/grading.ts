@@ -78,7 +78,7 @@ export async function runExamWorker(budgetMs = 45_000) {
       counts[result]++;
     }
   }));
-  if (Date.now() < end) {
+  if (process.env.NEUROCLASS_EXAM_EVIDENCE_CLEANUP_ENABLED === 'true' && Date.now() < end) {
     const { error: cleanupError } = await db().rpc('nc_prune_exam_events');
     if (cleanupError) dbFail('expire reviewed exam records', cleanupError);
   }

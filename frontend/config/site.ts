@@ -18,7 +18,7 @@ export const SITE = {
   /** AdSense publisher client id (ca-pub-…) and display slot. Ads stay off until both are set. */
   adsenseClient: clean(env.VITE_ADSENSE_CLIENT),
   adsenseSlot: clean(env.VITE_ADSENSE_SLOT),
-  legalUpdated: '2027-01-01',
+  legalUpdated: '2027-01-02',
 } as const;
 
 /** Signed-in, transactional or private screens: never indexed, never show ads. */

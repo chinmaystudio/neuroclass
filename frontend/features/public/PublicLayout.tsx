@@ -5,6 +5,7 @@ import { Breadcrumbs, type Crumb } from '../../components/ui';
 
 const FOOTER_LINKS = [
   { to: '/download', label: 'Mobile app' },
+  { to: '/release-notes', label: 'Release notes' },
   { to: '/help', label: 'Help and guides' },
   { to: '/about', label: 'About' },
   { to: '/contact', label: 'Contact' },

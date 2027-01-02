@@ -31,6 +31,10 @@ const validateTestBody = (body: Record<string, unknown>) => {
   }
   const difficulty = difficultyValue as 'Easy' | 'Medium' | 'Hard' | 'Adaptive';
 
+  const format = body.format ?? 'mixed';
+  if (format !== 'mixed' && format !== 'mcq' && format !== 'short_answer' && format !== 'numerical') {
+    throw badRequest('Unsupported question format.');
+  }
   const questionCount = Number(body.questionCount ?? 5);
   const durationMins = Number(body.durationMins ?? 45);
   const totalMarks = Number(body.totalMarks ?? 50);
@@ -52,6 +56,7 @@ const validateTestBody = (body: Record<string, unknown>) => {
     topic,
     subject,
     difficulty,
+    format,
     questionCount,
     durationMins,
     totalMarks,
